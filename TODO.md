@@ -25,3 +25,14 @@
 - [ ] Long-lived (background) tabs drop and rejoin every ~15–20 min overnight ("disconnected for 10s", room.js): check whether the timeout is too strict for throttled tabs
 - [ ] Document the shared-doc format for non-browser clients (SqueakXR): ids and order entries are plain strings, edit single entries rather than whole containers, {label, origin} change messages. Only after base follows it (doc bloat item)
 - [x] 🏴‍☠️ Base supports latent-to-latent control models: a model whose streamed input is a control tensor (see session bundle "Latent-to-latent control models (timbres score)", lib/streamModel.js + app/stack/models.js); port the general mechanism, not the score model's specifics
+- [ ] Canvas stuff should resize with canvas
+- [ ] Canvas stuff should not interfere with pinch resizing
+- [ ] Canvas elements should appear the same size for all participants with regards to other elements
+- [ ] Fix dropping models onto stack, clumsy
+- [ ] Stuff in layer stack should not block spacebar
+- [ ] (Nothing should block spacebar)
+- [ ] Controls should always live update sound, not wait to let go before changing
+- [ ] Also link to other entities like can with layers
+- [ ] Make it a marquee 😅
+- [ ] Passthrough shared or not?
+- [ ] Kick off "recipe book"/agent manual with pointers to avoid common pitfalls and oversights
