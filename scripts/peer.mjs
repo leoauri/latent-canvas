@@ -9,6 +9,8 @@
 // PEER_PORT (default 5180) is where it serves the app, on 127.0.0.1 only. PEER_PROFILE (default
 // .peer/profile) is the browser profile; keep it, it is the peer's copy of the session. PEER_NAME is
 // the name the others see (Session window, cursors, changes it publishes); unset, it keeps its own.
+// PEER_ORIGIN_PORT (default PEER_PORT) is the port in the page's URL. The profile's storage belongs
+// to that origin, so a second peer serving on another port can still open a profile made on 5180.
 // Exits when the page or browser crashes, so a supervisor (systemd) restarts it.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +20,7 @@ import { chromium } from 'playwright';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const link = process.argv[2] || process.env.PEER_LINK;
 const port = Number(process.env.PEER_PORT) || 5180;
+const originPort = Number(process.env.PEER_ORIGIN_PORT) || port;
 const profile = path.resolve(ROOT, process.env.PEER_PROFILE || '.peer/profile');
 
 const hash = link && link.slice(link.indexOf('#'));
@@ -33,6 +36,15 @@ const ctx = await chromium.launchPersistentContext(profile, {
   headless: true,
   args: ['--autoplay-policy=no-user-gesture-required'],
 });
+// The page lives at localhost:originPort; its requests are answered by this peer's server.
+if (originPort !== port) {
+  await ctx.route(`http://localhost:${originPort}/**`, async (route) => {
+    const url = new URL(route.request().url());
+    url.hostname = '127.0.0.1';
+    url.port = String(port);
+    await route.fulfill({ response: await route.fetch({ url: url.href }) });
+  });
+}
 const exit = (code, why) => {
   log(why);
   process.exit(code);
@@ -48,7 +60,7 @@ page.on('pageerror', (e) => log('[pageerror]', e.stack || e.message));
 page.on('crash', () => exit(1, 'page crashed'));
 
 // ?engine=off: sync the session and its files, but run no models and open no audio device.
-await page.goto(`http://localhost:${port}/?engine=off${hash}`);
+await page.goto(`http://localhost:${originPort}/?engine=off${hash}`);
 log('joined', hash.replace(/room=[^&]+/, 'room=…'));
 
 // What the peer is doing, once a minute: signaling connection, open and not-yet-open peers, session
