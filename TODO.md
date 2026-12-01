@@ -34,5 +34,8 @@
 - [ ] Controls should always live update sound, not wait to let go before changing
 - [ ] Also link to other entities like can with layers
 - [ ] Make it a marquee 😅
-- [ ] Passthrough shared or not?
-- [ ] Kick off "recipe book"/agent manual with pointers to avoid common pitfalls and oversights
+- [ ] Passthrough shared or not? Actually maybe this is just confusing, and there should just be an option to monitor audio reaching the output from the input path
+- [ ] Kick off "recipe book"/agent manual with pointers to avoid common pitfalls and oversights. Agent spiral -> bad framing? Recipe or pointer would help? Create manual search tool?
+- [ ] Operator layers should have deactivate button also when they have NNs loaded
+- [ ] Is there a latent framing error that led to operator layers not having activation buttons when NN loaded?
+- [ ] Any layer which does not take a type of data reaching it should just let it pass through (i.e., dimensionality mismatch)
