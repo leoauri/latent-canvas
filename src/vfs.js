@@ -886,7 +886,8 @@ export class VFS {
           }
           conflicts.push(r.conflict);
         } else {
-          ov.files.set(path, { source: r.same ? f.source : r.change, base: committed });
+          const source = r.same ? f.source : r.change;
+          ov.files.set(path, { source, base: committed, ...(hasConflictMarkers(source) ? { conflicted: true } : {}) });
           rebased.push(path);
         }
       } else continue;
