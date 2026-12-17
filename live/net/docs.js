@@ -50,8 +50,7 @@ class MeshAdapter extends NetworkAdapter {
     }
     if (m?.type === 'hello' && typeof m.peerId === 'string') {
       const known = this.byMesh.get(meshId);
-      if (known === m.peerId) return;
-      if (known) this.lost(meshId);
+      if (known && known !== m.peerId) this.lost(meshId);
       this.byMesh.set(meshId, m.peerId);
       this.byRepo.set(m.peerId, meshId);
       if (!m.reply) this.hello(meshId, true);
