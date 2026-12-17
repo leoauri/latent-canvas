@@ -11,7 +11,7 @@ import { persist } from '@live/runtime';
 import { audioContext } from '../../lib/audio.js';
 import { stack, stackLayerById, records } from './stack.js';
 import { subscribe, producerBehind, producedKind } from './models.js';
-import { playing, time, holdInput, nudgeInput } from '../timeline/Playhead.jsx';
+import { playing, time, cue, seeks, holdInput, nudgeInput } from '../timeline/Playhead.jsx';
 import { clips, addClip, updateClip, removeClip, CLIP_HEIGHT, LANE, duration } from '../timeline/clips.js';
 import { masksOf } from '../timeline/layers.js';
 
@@ -29,6 +29,8 @@ const UPDATE_EVERY = 4; // frames between redraws of a growing clip
  * @property {string} sourceId   the producer layer
  * @property {number} startFrame context frame at the playhead's start
  * @property {number} t0         playhead time at the start, seconds
+ * @property {number} cue        playhead cue this recording started at (seeks re-anchor it)
+ * @property {number} seek       seeks counter this recording started at (seeks re-anchor it)
  * @property {Map<string, Take>} takes  by voice: each voice that reaches the layer gets its own clip
  * @property {number} n          frames of the longest take
  * @property {number} missed     missed frames over all takes (zeros)
@@ -61,15 +63,32 @@ function laneFor(l, t0) {
   return overlapping.length ? Math.max(...overlapping.map((c) => c.y)) + LANE : 0;
 }
 
+/** Saves a take's frames as a finished clip (an exact copy, no longer growing): what `end` does per take. */
+function finalizeTake(take) {
+  if (!clips.peek().some((c) => c.id === take.clipId)) return; // deleted while recording
+  if (!take.n) removeClip(take.clipId);
+  // An exact copy of the frames, saved with the other clips from now on.
+  else updateClip(take.clipId, { length: take.n, data: take.buf.slice(0, take.n * take.dim), recording: undefined });
+}
+
 /**
  * `lane`: this layer's place among the layers recording at once (0 = backmost). They record the
  * same input, so each one's clips go a lane lower than those of the layer behind it.
  */
 function begin(l, sourceId, lane) {
   const ctx = audioContext();
-  const rec = { sourceId, lane, startFrame: Math.round(ctx.currentTime * ctx.sampleRate), t0: time.peek(), takes: new Map(), n: 0, missed: 0 };
-  rec.unsub = subscribe(sourceId, ({ kind, data: frame, missed, start, rate, dim, voice, t, y }) => {
-    if (kind !== 'latent' || start < rec.startFrame) return; // a flush; or audio from before the recording started
+  const rec = { sourceId, lane, startFrame: Math.round(ctx.currentTime * ctx.sampleRate), t0: time.peek(), cue: cue.peek(), seek: seeks.peek(), takes: new Map(), n: 0, missed: 0 };
+  rec.unsub = subscribe(sourceId, ({ kind, data: frame, missed, start, rate, dim, voice, t, y, voices }) => {
+    if (kind === 'flush') {
+      // A seek or stop cut these voices off: finalize their takes so the next frame starts a fresh
+      // clip where the stream is now, instead of appending into the clip anchored before it.
+      for (const v of voices) {
+        const take = rec.takes.get(v);
+        if (take) { finalizeTake(take); rec.takes.delete(v); }
+      }
+      return;
+    }
+    if (kind !== 'latent' || start < rec.startFrame) return; // a voice's end; or a frame from before this take started
     let take = rec.takes.get(voice);
     if (!take) {
       take = { clipId: newId(), n: 0, missed: 0, dim, buf: new Float32Array(dim * Math.ceil(rate * 30)) };
@@ -110,17 +129,30 @@ function end(id) {
   const next = { ...recordings.peek() };
   delete next[id];
   recordings.value = next;
-  for (const take of rec.takes.values()) {
-    if (!clips.peek().some((c) => c.id === take.clipId)) continue; // deleted while recording
-    if (!take.n) removeClip(take.clipId);
-    // An exact copy of the frames, saved with the other clips from now on.
-    else updateClip(take.clipId, { length: take.n, data: take.buf.slice(0, take.n * take.dim), recording: undefined });
-  }
+  for (const take of rec.takes.values()) finalizeTake(take);
   if (rec.missed) console.warn(`latent recording: ${rec.missed} frames missed their inference (zeros)`);
+}
+
+/**
+ * A seek repositions the stream while a recording runs: the frames already taken are a finished
+ * clip where they were, and the next frame starts a fresh clip at the stream's new position. So the
+ * transport's seek (which cuts voices off with `flush`, models.js) doesn't bake post-seek content
+ * into a clip anchored before it. Mirrors `latentPlayback.js`/`prebake.js` run restart on cue/seek.
+ */
+function reseek(rec) {
+  const ctx = audioContext();
+  for (const take of rec.takes.values()) finalizeTake(take);
+  rec.takes.clear();
+  rec.startFrame = Math.round(ctx.currentTime * ctx.sampleRate);
+  rec.t0 = time.peek();
+  rec.cue = cue.peek();
+  rec.seek = seeks.peek();
+  rec.n = 0;
 }
 
 const stopEffect = effect(() => {
   const on = playing.value && recordArmed.value;
+  const c = cue.value, n = seeks.value;
   const recs = recordings.peek();
   const want = new Map();
   for (const l of stack.value) {
@@ -128,7 +160,13 @@ const stopEffect = effect(() => {
     const src = latentSourceOf(l);
     if (src) want.set(l.id, src.id);
   }
-  for (const id of Object.keys(recs)) if (want.get(id) !== recs[id].sourceId) end(id);
+  for (const id of Object.keys(recs)) {
+    const rec = recs[id];
+    if (want.get(id) !== rec.sourceId) end(id);
+    // A seek keeps playing and armed: re-anchor the running recording so post-seek frames don't
+    // append into the clip anchored before it (voices that got no `flush` reach it this way too).
+    else if (rec.cue !== c || rec.seek !== n) reseek(rec);
+  }
   [...want].forEach(([id, src], lane) => !recordings.peek()[id] && begin(stackLayerById(id), src, lane));
 });
 
