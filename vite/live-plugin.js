@@ -70,7 +70,11 @@ export default function livePlugin({ dir = 'live' } = {}) {
       const abs = path.join(dirAbs, e.name);
       if (e.isDirectory()) await listFiles(abs, out);
       else if (e.isFile() && TEXT_EXT.test(e.name)) {
-        const [source, stat] = await Promise.all([fs.readFile(abs, 'utf8'), fs.stat(abs)]);
+        // Per-file catch: a file that vanishes between readdir and read (a checkout or an
+        // editor burst) skips just that file, not the whole list — mirroring read() below.
+        let source, stat;
+        try { [source, stat] = await Promise.all([fs.readFile(abs, 'utf8'), fs.stat(abs)]); }
+        catch { continue; }
         out.push({ path: toRel(abs), mtime: Math.floor(stat.mtimeMs), source });
       }
     }
