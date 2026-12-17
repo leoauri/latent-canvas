@@ -37,7 +37,7 @@ const opt = (k, d) => {
 const PEERS = Number(opt('peers', 6));
 const SCALE = Number(opt('scale', 1));
 const SOAK_MIN = Number(opt('soak', 0));
-const ALL = ['warm', 'storm', 'race', 'partition', 'churn', 'code', 'poison', 'soak'];
+const ALL = ['warm', 'storm', 'race', 'partition', 'churn', 'docs-reload', 'code', 'poison', 'soak'];
 const PHASES = opt('phases', ALL.filter((p) => p !== 'soak' || SOAK_MIN > 0).join(',')).split(',');
 const tabs = Array.from({ length: PEERS }, (_, i) => `P${i + 1}`);
 const sec = (s) => Math.round(s * SCALE * 1000);
@@ -296,6 +296,38 @@ async function run() {
     const mesh = await all((t) => evalIn(t, `() => __redaw.runtime.loader.get('net/room.js').openPeers().length`));
     log(`churn: mesh after ${mesh.join(',')}`);
     return { reloads, meshAfter: mesh };
+  });
+
+  await phase('docs-reload', async () => {
+    await chaosAll(4);
+    const end = Date.now() + sec(40);
+    const reloads = [];
+    while (Date.now() < end) {
+      const t = tabs[1 + Math.floor(Math.random() * (PEERS - 1))];
+      const s = Date.now();
+      try {
+        const r = await evalIn(t, `async () => {
+          const vfs = __redaw.runtime.vfs;
+          const loader = __redaw.runtime.loader;
+          const docs = vfs.committedSources().get("net/docs.js");
+          const stage = await vfs._swapIn(new Map([["net/docs.js", docs + ""]]), { observeMs: 0, rollbackOnError: false });
+          if (stage.ok) loader.finalize(stage.stage);
+          const d = __redaw.runtime.loader.get("net/docs.js");
+          return { ok: !!stage.ok, loadedAt: d.loadedAt, peers: d.syncStats().peers };
+        }`).catch((e) => ({ error: e.message }));
+        reloads.push({ tab: t, ms: Date.now() - s, ...r });
+        log(`docs-reload: one-sided reload ${t} in ${Date.now() - s}ms -> ${JSON.stringify(r)}`);
+      } catch (e) {
+        reloads.push({ tab: t, error: e.message });
+        log(`docs-reload: reload ${t} failed: ${e.message}`);
+      }
+      await sleep(sec(5));
+    }
+    await sleep(3000);
+    const stats = await all((t) => evalIn(t, `() => __redaw.runtime.loader.get("net/docs.js").syncStats()`));
+    const mesh = await all((t) => evalIn(t, `() => __redaw.runtime.loader.get("net/room.js").openPeers().length`));
+    log(`docs-reload: stats ${JSON.stringify(Object.fromEntries(tabs.map((t, i) => [t, stats[i]])))} mesh ${mesh.join(',')}`);
+    return { reloads, statsAfter: Object.fromEntries(tabs.map((t, i) => [t, stats[i]])), meshAfter: mesh };
   });
 
   await phase('code', async () => {
