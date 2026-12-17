@@ -94,7 +94,7 @@ export const tools = [
   custom(
     'revert_applied',
     'Undo the last `count` committed code transactions (yours, the user\'s, other chats\', or disk edits), as a transaction with the same error checks. Use when an applied change turned out wrong, or the user asks to go back.',
-    { count: { type: 'integer', description: 'Default 1.' } },
+    { count: { type: 'integer', minimum: 1, description: 'Default 1.' } },
   ),
   custom(
     'history_list',
@@ -188,9 +188,11 @@ const fail = (id, content) => ({ type: 'tool_result', tool_use_id: id, content, 
 // Compatible servers rarely enforce the schemas: check inputs before running anything.
 function validate(input, spec) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return 'input must be an object';
-  for (const [key, type] of Object.entries(spec)) {
-    const required = !type.endsWith('?');
-    const t = type.replace('?', '');
+  for (const [key, def] of Object.entries(spec)) {
+    const isObj = typeof def === 'object';
+    const type = isObj ? def.type : def;
+    const required = isObj ? !def.optional : !type.endsWith('?');
+    const t = isObj ? type : type.replace('?', '');
     const v = input[key];
     if (v === undefined) {
       if (required) return `missing required "${key}"`;
@@ -198,6 +200,7 @@ function validate(input, spec) {
     }
     const actual = Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v;
     if (actual !== t && !(t === 'number' && actual === 'integer')) return `"${key}" must be ${t}`;
+    if (isObj && def.minimum !== undefined && v < def.minimum) return `"${key}" must be >= ${def.minimum}`;
   }
   return null;
 }
@@ -209,7 +212,7 @@ const SPECS = {
   discard_changes: { paths: 'array?' },
   try_changes: { observe_ms: 'integer?', check: 'string?', include_console_errors: 'boolean?' },
   end_trial: { keep: 'boolean', label: 'string?', intent: 'string?' },
-  revert_applied: { count: 'integer?' },
+  revert_applied: { count: { type: 'integer', optional: true, minimum: 1 } },
   history_list: { limit: 'integer?' },
   history_diff: { id: 'string' },
   history_undo: { id: 'string?' },

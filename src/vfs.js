@@ -1066,6 +1066,7 @@ export class VFS {
   revert(count = 1, opts = {}) {
     return this._serial(async () => {
       if (this.trialState) return this._busy();
+      if (!Number.isInteger(count) || count < 1) return { ok: false, message: 'count must be a positive integer' };
       const entries = this.history.slice(-count);
       if (!entries.length) return { ok: false, message: 'history is empty' };
       const changes = new Map();
