@@ -180,8 +180,13 @@ export async function attachModel(layerId, files, name) {
   const { configName, meta } = await describeModel(files); // refuse a drop without a config early
   const l = stackLayerById(layerId);
   if (!l || l.type !== 'operator') throw new Error('models go on operator layers');
+  // Tag every file of this model with one bundle id, so app/assetDrag.js can later reconstruct
+  // this exact model from any one of its files (instead of mixing in another model's same-named
+  // files). Re-storing existing content keeps the first tag (blobs.put), so a re-import doesn't
+  // rebind a shared blob to a different model.
+  const bundle = crypto.randomUUID();
   const hashes = {};
-  for (const [n, f] of files) hashes[n] = await blobs.put(f, { name: n, type: f.type });
+  for (const [n, f] of files) hashes[n] = await blobs.put(f, { name: n, type: f.type, bundle });
   const old = l.model;
   const modelName = (typeof meta.model === 'string' && meta.model.trim()) || name || configName.replace(/\.(anira|model)\.json$/i, '');
   // Not named by the user: the type's default label, blank, or the name the previous model gave it.
@@ -249,10 +254,12 @@ async function startModel(l) {
       if (!f) throw new Error(`model file ${n} is missing from storage; drop the model again`);
       files.set(n, f);
     }
-    // A ref from before the blob store: move its files there so peers can fetch them.
+    // A ref from before the blob store: move its files there so peers can fetch them, and tag them
+    // as one model bundle (so a later asset drag reconstructs them, not another model's files).
     if (!ref.hashes && current()) {
+      const bundle = crypto.randomUUID();
       const hashes = {};
-      for (const [n, f] of files) hashes[n] = await blobs.put(f, { name: n, type: f.type });
+      for (const [n, f] of files) hashes[n] = await blobs.put(f, { name: n, type: f.type, bundle });
       updateStackLayer(l.id, { model: { ...ref, hashes } });
       ref.hashes = hashes; // same `added`: the runtime carries on
     }
