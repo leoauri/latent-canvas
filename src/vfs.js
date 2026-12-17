@@ -152,19 +152,27 @@ export class VFS {
   async init() {
     const local = new Map(await entries(fileStore).catch(() => []));
     let remote = null;
+    let listFailed = false;
     if (this.disk) {
-      try {
-        remote = await this.disk_list();
-      } catch (err) {
-        record('warn', [`live: dev server file API unavailable, using local copies (${err.message})`], 'vfs');
-        this.disk = false;
+      // Retry a transient failure: a checkout or an editor burst can make a file vanish mid-scan
+      // (the server skips it, but a fresh read can still race the next readdir).
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try { remote = await this.disk_list(); break; } catch (err) {
+          if (attempt < 2) { await sleep(150 * (attempt + 1)); continue; }
+          record('warn', [`live: dev server file API unavailable, using local copies (${err.message})`], 'vfs');
+          this.disk = false;
+          listFailed = true;
+        }
       }
     }
-    if (!remote) remote = this.bundle || [];
+    // A failed list is not an empty disk: in dev (no bundle) keep the existing base and IndexedDB
+    // copies intact instead of running the destructive merge against [], which would drop every
+    // previously-synced file. Build the base from local copies alone (see wasSynced below).
+    if (!remote && !listFailed) remote = this.bundle || [];
     // A build's bundle is the base, whatever the mtimes say: the page never writes the base, so
     // local copies can only be older bundles (and builds may stamp every file with the same mtime).
-    const fromBundle = remote === this.bundle && remote.length > 0;
-    const remoteMap = new Map(remote.map((f) => [f.path, f]));
+    const fromBundle = !listFailed && remote === this.bundle && remote.length > 0;
+    const remoteMap = listFailed ? new Map() : new Map(remote.map((f) => [f.path, f]));
     const pushes = [];
     const deletes = [];
 
@@ -187,15 +195,17 @@ export class VFS {
         }
       } else if (l && !l.deleted) {
         const wasSynced = l.diskMtime != null && l.mtime <= l.diskMtime;
-        if (!wasSynced) {
-          take(l.source, l.mtime, null);
-          pushes.push(path);
+        if (!wasSynced || listFailed) {
+          take(l.source, l.mtime, listFailed ? (l.diskMtime ?? null) : null);
+          if (!listFailed) pushes.push(path);
         }
       }
     }
 
     // Rewrite IndexedDB to match, then push local-newer state to disk.
-    for (const path of local.keys()) if (!this.base.has(path)) await del(path, fileStore).catch(() => {});
+    // On a failed list, skip the destructive cleanup: local entries the (absent) remote didn't
+    // list are kept in IndexedDB and the base. A later reload or live:changes repopulates them.
+    if (!listFailed) for (const path of local.keys()) if (!this.base.has(path)) await del(path, fileStore).catch(() => {});
     for (const [path, f] of this.base) await set(path, f, fileStore).catch(() => {});
     if (this.disk) {
       for (const path of pushes) await this._persistDisk(path).catch((e) => record('warn', [e.message], 'vfs'));
