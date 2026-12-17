@@ -17,7 +17,7 @@ import { persist } from '@live/runtime';
 import { audioContext } from '../../lib/audio.js';
 import { engineOn } from '../../lib/engine.js';
 import { stack, records } from './stack.js';
-import { runtimes, renderOffline } from './models.js';
+import { runtimes, renderOffline, warnings } from './models.js';
 import { runLayer, tickLayer, hasTick } from './layerFunc.js';
 import { operatesAt } from '../timeline/layers.js';
 import { CLIP_HEIGHT, LANE } from '../timeline/clips.js';
@@ -72,9 +72,18 @@ function holdResample(data, dim, from, to) {
   return out;
 }
 
+/** Reports a layer-function error as a warning on the layer, as the live path does (models.js `report`). */
+const warnLayer = (l, e, where = '') => {
+  const text = `layer function${where}: ${e?.message || e}`;
+  if (warnings.peek()[l.id] !== text) warnings.value = { ...warnings.peek(), [l.id]: text };
+};
+
 /**
  * Runs a layer function on a whole latent stream (one voice), as the live operator does frame by
  * frame, ring-out (tick) included. Returns { data, dim, rate } of the latent frames it sends on.
+ * A throwing transform/tick is caught and reported as a warning on the layer (as in models.js): the
+ * frame passes through unchanged, and a throwing tick ends the ring-out. ctx has no `clip` offline
+ * (the drop voice is `file:<layer>`, not a clip id): a transform relying on it throws and passes through.
  */
 function runFunc(l, s, at) {
   const sr = audioContext().sampleRate;
@@ -87,12 +96,25 @@ function runFunc(l, s, at) {
   const n = s.data.length / s.dim;
   for (let i = 0; i < n; i++) {
     const msg = { kind: 'latent', data: s.data.slice(i * s.dim, (i + 1) * s.dim), dim: s.dim, rate: s.rate, start: Math.round((i * sr) / s.rate), voice, t: at.t + i / s.rate, y: at.y };
-    take(runLayer(l, { msg, state, sampleRate: sr }));
+    let out;
+    try {
+      out = runLayer(l, { msg, state, sampleRate: sr });
+    } catch (e) {
+      warnLayer(l, e);
+      out = msg;
+    }
+    take(out);
   }
   if (hasTick(l))
     for (let i = n; i < n + RING_MAX_S * s.rate; i++) {
       const frame = { voice, start: Math.round((i * sr) / s.rate), rate: s.rate, dim: s.dim, t: at.t + i / s.rate, y: at.y };
-      const msgs = [tickLayer(l, { voice, at: frame, state, sampleRate: sr }) ?? []].flat();
+      let msgs;
+      try {
+        msgs = [tickLayer(l, { voice, at: frame, state, sampleRate: sr }) ?? []].flat();
+      } catch (e) {
+        warnLayer(l, e, ' tick');
+        msgs = [];
+      }
       if (!msgs.length) break;
       take(msgs);
     }
