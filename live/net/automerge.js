@@ -286,7 +286,7 @@ async function runBase(id) {
   let state = 'failed', note = null, c = { id, name: 'the base', author: null };
   try {
     const { overlayId, conflicts: paths, pending = [] } = vfs.stageLayerMerge(BASE_OVERLAY);
-    baseStaged = new Map(paths.map((p) => [p, vfs.readBase(p)]));
+    baseStaged = new Map([...paths, ...pending].map((p) => [p, vfs.readBase(p)]));
     c = { ...c, name: `the base into ${paths.join(', ')}` };
     setJob(id, { state: 'reviewing', doc, note: null, name: c.name, author: c.author });
     const [{ newSession, getSession }, { sendMessage }] = await Promise.all([import('../chat/store.js'), import('../chat/agent.js')]);
