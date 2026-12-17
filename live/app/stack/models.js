@@ -556,8 +556,25 @@ const stopWiring = effect(() => {
       next[l.id].error = sub.error;
       continue;
     }
-    sub?.unsub();
-    sub?.stop?.();
+    if (sub) {
+      if (src) {
+        // Still producing (a different producer, or this side's model/pass-through changed):
+        // drop the old handler at once so the new one we subscribe below can't double up with it.
+        sub.unsub();
+        sub.stop?.();
+      } else {
+        // The producer is gone now — most often a latent layer stopped (transport stop) or was
+        // removed. latentPlayback.end() emits the stop flush to this producer's listeners, but
+        // its effect may run *after* this one: a live module swap re-creates these effects, and
+        // @preact/signals then drains oldest-subscriber-first, so stopWiring can end up running
+        // before stopEffect. Defer dropping the handler one microtask — past the whole effect
+        // drain — so the flush reaches this handler first (it cuts the audio output's queue and
+        // the model voices' pending output). There is no new handler created here to double up
+        // with; the next stopWiring run re-subscribes if the producer comes back.
+        const pending = sub;
+        queueMicrotask(() => (pending.unsub(), pending.stop?.()));
+      }
+    }
     subs.delete(l.id);
     setIn(warnings, l.id, null);
     if (!src) continue;
