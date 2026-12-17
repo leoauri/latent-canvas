@@ -192,17 +192,21 @@ export default function Playhead() {
         if (heldInputY.peek() !== null) heldInputY.value = screenToWorldY(sy, view.peek());
       });
     };
+    let dragging = false;
+    const removeDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      window.removeEventListener('pointermove', seekTo);
+      window.removeEventListener('pointerup', removeDrag);
+      window.removeEventListener('pointercancel', removeDrag);
+    };
     const onPointerDown = (e) => {
       if (e.button !== 0) return;
       seekTo(e);
-      const up = () => {
-        window.removeEventListener('pointermove', seekTo);
-        window.removeEventListener('pointerup', up);
-        window.removeEventListener('pointercancel', up);
-      };
+      dragging = true;
       window.addEventListener('pointermove', seekTo);
-      window.addEventListener('pointerup', up);
-      window.addEventListener('pointercancel', up);
+      window.addEventListener('pointerup', removeDrag);
+      window.addEventListener('pointercancel', removeDrag);
     };
     const onKey = (e) => {
       if (e.code !== 'Space' || isTyping(e.target)) return;
@@ -217,6 +221,7 @@ export default function Playhead() {
     window.addEventListener('keydown', onKey);
     if (playing.value) startLoop(); // resume after this module was reloaded mid-playback
     return () => {
+      removeDrag(); // end any in-flight drag: a swap mid-drag must not leave stale window listeners
       resize.disconnect();
       host.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKey);
