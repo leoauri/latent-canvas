@@ -42,9 +42,13 @@ const storing = new WeakSet();
 async function storeData(c) {
   if (hashes.value.has(c.data) || storing.has(c.data)) return;
   storing.add(c.data);
-  const hash = await blobs.put(bytesOf(c.data), { name: `clip ${c.id}.f32`, type: 'application/x-redaw-latents' });
-  hashes.value.set(c.data, hash);
-  decoded.value.set(hash, c.data);
+  try {
+    const hash = await blobs.put(bytesOf(c.data), { name: `clip ${c.id}.f32`, type: 'application/x-redaw-latents' });
+    hashes.value.set(c.data, hash);
+    decoded.value.set(hash, c.data);
+  } finally {
+    storing.delete(c.data);
+  }
   clips.value = [...clips.value]; // now shareable: let the binding write it
 }
 
