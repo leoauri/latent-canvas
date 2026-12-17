@@ -129,7 +129,7 @@ export function patchFile(text, f) {
     if (n === 1) {
       text = text.replace(e.old_str, () => e.new_str);
       changed = true;
-    } else if (n === 0 && e.new_str && text.includes(e.new_str)) {
+    } else if (n === 0 && text.includes(e.new_str)) {
       // already applied
     } else fail(n === 0 ? 'old_str not found' : `old_str found ${n} times`, i);
   });
