@@ -48,20 +48,41 @@ export function assetOf(dataTransfer) {
 export const isModelFile = (name) => !!name && MODEL_FILE_RE.test(name);
 
 /**
- * The model an asset file belongs to: the complete files sharing its name's stem (decode.onnx -> decode.*), those of its
- * own folder first. Others fill in what isn't there: the same bytes in two folders are one asset, kept under the first.
+ * The model an asset file belongs to: the complete files sharing its name's stem (decode.onnx -> decode.*). When the
+ * dragged file was stored as part of a model bundle (blobs.put's `bundle` option, set by storeModel), siblings are taken
+ * from that bundle only — so two models that share the conventional filenames don't get mixed into one chimeric model.
+ * Files without a bundle tag (or a name no tagged sibling has) fall back to those of the dragged file's own folder first,
+ * then by `added`-closeness to the dragged entry, which is robust to peer fetches resetting `added` per blob. The dragged
+ * hash always wins its own name.
  */
 export async function modelFilesFor(hash) {
   const idx = blobs.index.value;
-  const { name, folder } = idx[hash] ?? {};
+  const dragged = idx[hash];
+  const name = dragged?.name;
   if (!name || !MODEL_FILE_RE.test(name)) throw new Error('not a model file');
   const stem = name.replace(MODEL_FILE_RE, '');
+  const folder = dragged.folder ?? null;
+  const bundle = dragged.bundle ?? null;
+  const at = dragged.added ?? 0;
+  const isSibling = (e) =>
+    e.complete && e.name && MODEL_FILE_RE.test(e.name) && e.name.replace(MODEL_FILE_RE, '') === stem;
   const byName = new Map();
-  const near = (h, e) => (h === hash ? 2 : (e.folder ?? null) === (folder ?? null) ? 1 : 0);
+  // Prefer the dragged file's own model bundle: its files were stored together, so each name
+  // resolves to one blob. (At most one entry per name per bundle, so the last one wins is fine.)
+  const bundleResolved = new Set();
+  if (bundle) for (const [h, e] of Object.entries(idx)) if (e.bundle === bundle && isSibling(e)) {
+    byName.set(e.name, { h, e });
+    bundleResolved.add(e.name);
+  }
+  // Names without a bundle match fall back to folder proximity, then added-closeness to the dragged
+  // entry. Models land as a batch, so a sibling of the same model is closest in `added`; a
+  // peer-fetched file (which resets `added`) can't outrun a same-model sibling via a newer stamp.
+  const near = (h, e) => (h === hash ? 2 : (e.folder ?? null) === folder ? 1 : 0);
   for (const [h, e] of Object.entries(idx)) {
-    if (!e.complete || !e.name || !MODEL_FILE_RE.test(e.name) || e.name.replace(MODEL_FILE_RE, '') !== stem) continue;
+    if (!isSibling(e) || bundleResolved.has(e.name)) continue;
     const prev = byName.get(e.name);
-    if (!prev || (near(h, e) - near(prev.h, prev.e) || e.added - prev.e.added) > 0) byName.set(e.name, { h, e });
+    if (!prev || (near(h, e) - near(prev.h, prev.e) || Math.abs(prev.e.added - at) - Math.abs(e.added - at)) > 0)
+      byName.set(e.name, { h, e });
   }
   // Without a meta file of that name, a general one (export_meta.json) from its folder
   if (folder && ![...byName.keys()].some((n) => isMeta({ name: n }))) {
