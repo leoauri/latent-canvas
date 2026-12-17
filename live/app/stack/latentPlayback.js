@@ -29,14 +29,25 @@ const MAX_LAG = 0.5; // seconds behind after a stall: skip ahead instead of catc
 /** Whether latent layer `id` plays clip `c` at time `t`, world y `y` (the clip's centre line): its own clips, inside its masks. */
 export const playsClip = (id, c, t, y) => c.layer === id && operatesAt(id, t, y);
 
-/** layer id -> { start, t0, at, last, timer, voices, sounding } */
+/** layer id -> { start, t0, at, last, timer, voices, sounding, token } */
 const runs = persist('latentPlayback.runs', () => new Map()).value;
+// The shared `runs` Map is mutated in place, so changes to it are invisible to signals: `gen` is
+// bumped on every begin/end so the effect below re-runs when the set of live runs changes (across
+// module instances too — e.g. an old instance's dispose() draining the Map after a hot swap).
+const gen = persist('latentPlayback.gen', 0);
+// One owner at a time, even while two versions of this module coexist during a swap. Each instance
+// stamps the runs it begins with its own `token`; only the owner's effect begins/ends runs, and an
+// instance's dispose() only ever ends its own runs — so the old instance's teardown during a swap's
+// finalize never drains the new instance's runs.
+const owner = persist('latentPlayback.owner', null);
+const token = {};
+owner.value = token;
 
 function begin(id) {
   const ctx = audioContext();
   ctx.resume(); // Space is a user gesture: a context nothing has started yet can start here
   const sr = ctx.sampleRate;
-  const run = { start: Math.round(ctx.currentTime * sr), t0: time.peek(), cue: cue.peek(), seek: seeks.peek(), at: time.peek(), last: new Map(), timer: 0, voices: new Set(), sounding: new Set() };
+  const run = { start: Math.round(ctx.currentTime * sr), t0: time.peek(), cue: cue.peek(), seek: seeks.peek(), at: time.peek(), last: new Map(), timer: 0, voices: new Set(), sounding: new Set(), token };
   // sounding: voices that have had frames sent and no `end` yet.
   const frameAt = (ts) => run.start + Math.round((ts - run.t0) * sr);
   run.timer = setInterval(() => {
@@ -76,6 +87,7 @@ function begin(id) {
     emit(id, { kind: 'end', voice, start: frameAt(ts), t: ts, ...(c && { y: c.y + CLIP_HEIGHT / 2 }) });
   }
   runs.set(id, run);
+  gen.value++;
 }
 
 /** Stops a run, and cuts its voices off downstream: what is still on its way is dropped. */
@@ -85,12 +97,19 @@ function end(id) {
   clearInterval(run.timer);
   runs.delete(id);
   if (run.voices.size) emit(id, { kind: 'flush', voices: [...run.voices] });
+  gen.value++;
 }
 
-// A run per latent layer while playing; a seek restarts it.
+// A run per latent layer while playing; a seek restarts it. Reading `gen` re-runs this effect when
+// the shared run set changes (begin/end, including a hot swap's old dispose() draining the Map);
+// `owner` keeps a single instance in charge across the swap's coexistence window.
 const stopEffect = effect(() => {
   playing.value;
   const c = cue.value, n = seeks.value;
+  gen.value;
+  owner.value;
+  if (owner.peek() === null) owner.value = token; // (re)claim a relinquished run set (e.g. after rollback)
+  if (owner.peek() !== token) return; // a newer module instance owns the runs now: defer
   const want = new Set(playing.value ? stack.value.filter((l) => l.type === 'latent').map((l) => l.id) : []);
   for (const [id, run] of [...runs]) if (!want.has(id) || run.cue !== c || run.seek !== n) end(id);
   for (const id of want) if (!runs.has(id)) begin(id);
@@ -98,5 +117,8 @@ const stopEffect = effect(() => {
 
 export function dispose() {
   stopEffect();
-  for (const id of [...runs.keys()]) end(id);
+  // Only this instance's runs: a newer instance's runs survive an older one's teardown during a
+  // swap's finalize, and the newer instance's effect (subscribed to `gen`) re-begins its own.
+  for (const [id, run] of [...runs]) if (run.token === token) end(id);
+  if (owner.peek() === token) owner.value = null;
 }
