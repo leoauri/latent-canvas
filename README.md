@@ -14,7 +14,9 @@ settings, stored in the browser (or none, for local servers like Ollama). The ch
 can also override the endpoint per browser, which bypasses the dev proxy. That is also
 how a static `npm run build` works.
 
-`npm test` runs the logic tests in `test/` (no browser needed); `e2e/` has the browser tests.
+`npm test` runs the test suite in `test/`: unit tests, then a build and a browser test of the always-on
+peer. `npm test -- --fast` runs only the unit tests. `e2e/` is for agent-driven and exploratory testing in
+the browser: scenarios for a test agent, and a stress test (`npm run stress`).
 
 ## Inspecting the page's IndexedDB
 
@@ -224,7 +226,7 @@ connected, undo recent actions, switch between sessions or join one from a link.
   browser's private file system (OPFS) and fetched from peers that have it, in chunks that are
   verified and resumable.
 
-`e2e/stress.mjs` runs many peers through edit storms, races, partitions, reloads, concurrent code
+`npm run stress` (`e2e/stress.mjs`) runs many peers through edit storms, races, partitions, reloads, concurrent code
 changes and malformed writes. `e2e/stress/README.md` lists what each phase tries to break.
 
 ### Signaling server

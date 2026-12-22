@@ -1,5 +1,7 @@
 # e2e
 
+Agent-driven and exploratory testing in real browsers. The automated suite is in `test/` (`npm test`).
+
 Scenarios in `scenarios/` are written for a test agent (e.g. a Haiku subagent) that drives the rig
 in `scripts/e2e.mjs` from a shell. Each tab name (A, B, …) is a separate browser profile: a separate
 participant with its own storage.
@@ -23,7 +25,7 @@ log, `e2e/out/<run>/events.jsonl`. Each line is `{t, tab, kind, text}`, and `sta
 `node scripts/e2e.mjs log '<text>'` adds a note to that log. The `init` op adds a script that runs
 before the page's own code in a tab: `{tab, op: 'init', script}` on the control port.
 
-`stress.mjs` (see `stress/README.md`) is a scripted multi-peer stress test on the same rig.
+`stress.mjs` (see `stress/README.md`) is a scripted multi-peer stress test on the same rig: `npm run stress`.
 
 ## Briefing a test agent
 

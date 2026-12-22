@@ -3,7 +3,7 @@
 // creator leaves and somebody else gets the session from the always-on peer alone; it falls asleep,
 // wakes for the next arrival, is paused and purged from the Session window. Takes under a minute.
 //
-//   npm run build && node e2e/alwayson.mjs
+//   npm test, or on its own: npm run build && node test/alwayson.mjs
 //
 // Uses its own rig (port 5299) and a temporary folder for the service.
 import { execFile, spawn } from 'node:child_process';
@@ -46,6 +46,7 @@ let service;
 let failed = false;
 const log = fs.openSync(path.join(dir, 'service.log'), 'a');
 try {
+  await rig('down'); // one left by an interrupted run would serve an old copy of live/
   step(JSON.parse(await rig('up')).url);
   service = spawn(process.execPath, [path.join(ROOT, 'scripts/peers.mjs'), 'serve'], { env, cwd: ROOT, stdio: ['ignore', log, log] });
   await until('service is up', () => peers('list').then(() => true, () => false), 15000);

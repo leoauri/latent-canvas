@@ -5,6 +5,9 @@
 // event log (e2e/out/<run>/events.jsonl), and tabs can be inspected mid-run with
 // `node scripts/e2e.mjs P3 eval '…'`.
 //
+//   npm run stress [-- --peers 6 …]    starts its own rig on port 5680 and stops it (--own-rig)
+//
+// or, on a rig that stays up for inspection afterwards:
 //   E2E_PORT=5680 node scripts/e2e.mjs up
 //   E2E_PORT=5680 node e2e/stress.mjs [--peers 6] [--scale 1] [--phases warm,storm,…] [--soak 0]
 //
@@ -21,15 +24,18 @@
 // document and view digests), then checks invariants and errors.
 //
 // Output: e2e/out/<run>/stress-report.json and stress-report.md; progress on stdout.
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = Number(process.env.E2E_PORT) || 5199;
+const argv = process.argv.slice(2);
+const OWN_RIG = argv.includes('--own-rig');
+const PORT = Number(process.env.E2E_PORT) || (OWN_RIG ? 5680 : 5199);
 const CONTROL = PORT - 1;
 
-const argv = process.argv.slice(2);
 const opt = (k, d) => {
   const i = argv.indexOf(`--${k}`);
   return i === -1 ? d : argv[i + 1];
@@ -393,10 +399,31 @@ async function writeReport() {
   await fs.writeFile(path.join(dir, 'stress-report.md'), md.join('\n') + '\n');
 }
 
+const rigCommand = async (cmd) => (await promisify(execFile)(process.execPath, [path.join(ROOT, 'scripts/e2e.mjs'), cmd], { cwd: ROOT, env: { ...process.env, E2E_PORT: String(PORT) } })).stdout;
+if (OWN_RIG) {
+  // Ctrl-C: the rig is detached, so it has to be stopped explicitly.
+  let stopping = false;
+  for (const sig of ['SIGINT', 'SIGTERM'])
+    process.on(sig, async () => {
+      if (stopping) return;
+      stopping = true;
+      await rigCommand('down').catch(() => {});
+      process.exit(130);
+    });
+  if (JSON.parse(await rigCommand('up')).already) {
+    console.error(`a rig is already running on ${PORT}; stop it (E2E_PORT=${PORT} node scripts/e2e.mjs down) or set another E2E_PORT`);
+    process.exit(1);
+  }
+}
+
 run()
-  .catch((e) => log(`FAILED: ${e.stack || e}`))
+  .catch((e) => {
+    process.exitCode = 1; // the driver broke; what the phases found is in the report
+    log(`FAILED: ${e.stack || e}`);
+  })
   .finally(async () => {
     await writeReport();
     const status = await rig({ op: 'status' }).catch(() => null);
     if (status) log(`report: ${status.runDir}/stress-report.md`);
+    if (OWN_RIG) await rigCommand('down').catch((e) => console.error(`could not stop the rig: ${e.message}`));
   });

@@ -1,5 +1,5 @@
 // The always-on peer service without browsers: real signaling and encryption, fake peers.
-//   npm test
+//   npm test -- --fast
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -5,6 +5,14 @@ session. It tries to produce the failures listed below, then checks whether the 
 whether anything broke.
 
 ```sh
+npm run stress                                     # starts its own rig, runs all phases except soak, stops it
+npm run stress -- --phases storm,race --scale 0.3  # same, with options
+```
+
+It's a tool for finding problems, not part of `npm test`: it reports what it finds, and exits non-zero
+only if the driver itself breaks. To keep the rig up for inspection afterwards, run it by hand:
+
+```sh
 E2E_PORT=5680 node scripts/e2e.mjs up             # rig: scratch copy of live/, tabs, central log
 E2E_PORT=5680 node e2e/stress.mjs --peers 6        # all phases except soak
 E2E_PORT=5680 node e2e/stress.mjs --phases storm,race --scale 0.3
