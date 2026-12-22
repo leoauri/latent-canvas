@@ -10,7 +10,7 @@ import { attachSignaling } from '../vite/signal.js';
 import { connectSignaling } from '../live/net/signaling.js';
 import { roomCrypto } from '../live/net/roomCrypto.js';
 import { parsePeerLink, peerTopic, sealRequest } from '../live/net/peerLink.js';
-import { Keeper } from '../scripts/peerKeeper.mjs';
+import { Keeper, parseEnvFile } from '../scripts/peerKeeper.mjs';
 
 let server, detach, url, dir, keeper, started, clients, free;
 
@@ -265,4 +265,9 @@ test('a peer that ran on its own is taken over with its profile', async () => {
   const r = await keeper.adopt({ link, profile, originPort: 5180, name: 'Old' });
   assert.equal(r.name, 'Old');
   assert.equal(keeper.profileOf(keeper.state.sessions[0]), profile);
+});
+
+test('env files read as systemd reads them: a link keeps its fragment', () => {
+  const env = parseEnvFile('# a comment\nPEER_LINK=https://x/#doc=1&room=2\nQUOTED="a #b"\n\n#OFF=1\nPEER_PORT=5181\n');
+  assert.deepEqual(env, { PEER_LINK: 'https://x/#doc=1&room=2', QUOTED: 'a #b', PEER_PORT: '5181' });
 });

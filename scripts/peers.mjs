@@ -30,15 +30,15 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, parseEnv } from 'node:util';
-import { Keeper, Refusal } from './peerKeeper.mjs';
+import { parseArgs } from 'node:util';
+import { Keeper, Refusal, parseEnvFile } from './peerKeeper.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = path.resolve(ROOT, process.env.PEERS_DIR || '.peer/keeper');
 const DAEMON = path.join(DIR, 'daemon.json');
 const STOP_MS = 15000; // a peer that hasn't closed its browser by then is killed
 
-const readEnv = (file) => (fs.existsSync(file) ? parseEnv(fs.readFileSync(file, 'utf8')) : {});
+const readEnv = (file) => (fs.existsSync(file) ? parseEnvFile(fs.readFileSync(file, 'utf8')) : {});
 const num = (name, scale = 1) => (process.env[name] ? { value: Number(process.env[name]) * scale } : null);
 
 // ---- service -----------------------------------------------------------------------------------

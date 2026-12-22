@@ -39,6 +39,16 @@ export class Refusal extends Error {
 const hashToken = (t) => createHash('sha256').update(t).digest('hex');
 const cleanName = (s, fallback = 'Untitled session') => String(s ?? '').trim().slice(0, 80) || fallback;
 
+/** An env file as systemd reads it: a # inside a value is not a comment (invite links have one). */
+export function parseEnvFile(text) {
+  const env = {};
+  for (const line of text.split('\n')) {
+    const m = /^\s*([A-Za-z_]\w*)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m) env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, '$2');
+  }
+  return env;
+}
+
 function writeAtomic(file, text) {
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, text, { mode: 0o600 });
