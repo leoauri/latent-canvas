@@ -13,7 +13,8 @@ import { parseLink, parseCredentials, fragment, makeLink, newRoomSecret } from '
 import { chat, save } from '../chat/store.js';
 
 /**
- * @typedef {{ doc: string, room: string, signal: string, name: string, created: number, lastOpened: number }} Session
+ * @typedef {{ doc: string, room: string, signal: string, name: string, created: number, lastOpened: number,
+ *   alwaysOn?: 'pending' | 'added' | 'refused', alwaysOnWhy?: string }} Session (alwaysOn: see alwaysOn.js)
  */
 
 /** @type {import('@preact/signals').Signal<Session[]>} known sessions, most recently opened first */
@@ -32,6 +33,7 @@ export const restored = persist('net.restored', null);
 // { doc, at } between joining a forgotten session whose code was kept and opening it. Both survive
 // this module reloading, which opening a session can cause (its code may differ).
 const pendingRestore = persist('net.pendingRestore', null);
+const alwaysOn = persist('net.alwaysOn', null); // the always-on peer's settings (alwaysOn.js)
 
 export const current = computed(() => sessions.value.find((s) => s.doc === currentDoc.value) ?? null);
 export const shareLink = computed(() => (current.value ? makeLink(current.value, env.publicURL || undefined) : null));
@@ -47,12 +49,18 @@ function upsert(s) {
   sessions.value = [{ ...old, ...s }, ...rest];
 }
 
+/** Changes what this page keeps about a known session, in place (no-op for others). */
+export function update(doc, patch) {
+  if (sessions.peek().some((s) => s.doc === doc)) sessions.value = sessions.peek().map((s) => (s.doc === doc ? { ...s, ...patch } : s));
+}
+
 /** Creates a session (a new document and room) and opens it. `seed` marks the doc to adopt local state. */
 export async function create({ name = 'Untitled session', signal: signalURL = room.defaultSignalURL(), seed = false } = {}) {
   // Containers exist from the start: maps two peers create concurrently don't merge (one wins, the
   // other's contents are lost), so nobody may have to create them later.
   const h = repo.create({ meta: { name, created: Date.now(), seed }, state: {}, code: { changes: {}, incorporated: {} } });
   const s = { doc: h.url, room: newRoomSecret(), signal: signalURL, name, created: Date.now(), lastOpened: Date.now() };
+  if (alwaysOn.peek()?.auto) s.alwaysOn = 'pending';
   upsert(s);
   await open(s.doc);
   return s;
@@ -159,7 +167,9 @@ export function forget(docUrl) {
 /** Moves the open session to another signaling server (everyone needs the new link). */
 export function setSignal(signalURL) {
   if (!current.value) return;
-  upsert({ ...current.value, signal: signalURL });
+  // The always-on peer has to follow
+  const kept = current.value.alwaysOn === 'added' ? { alwaysOn: 'pending' } : {};
+  upsert({ ...current.value, ...kept, signal: signalURL });
   open(current.value.doc);
 }
 

@@ -8,6 +8,7 @@
 // documents haven't converged.
 import { signal, effect } from '@preact/signals';
 import { Automerge } from '@automerge/automerge-repo';
+import * as room from './room.js';
 import * as shared from './shared.js';
 import { syncStats, loadedAt as repoLoadedAt } from './docs.js';
 import { handle } from './session.js';
@@ -44,6 +45,7 @@ export function report() {
   const y = syncStats();
   return {
     v: 1,
+    alwaysOn: room.alwaysOn || undefined,
     actor: d ? Automerge.getActorId(d).slice(0, 8) : null,
     heads: d ? Automerge.getHeads(d).map((x) => x.slice(0, 6)) : [],
     up: ago(Math.min(s.loadedAt, repoLoadedAt)),

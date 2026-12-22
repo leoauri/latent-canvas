@@ -12,10 +12,13 @@
 // PEER_ORIGIN_PORT (default PEER_PORT) is the port in the page's URL. The profile's storage belongs
 // to that origin, so a second peer serving on another port can still open a profile made on 5180.
 // Exits when the page or browser crashes, so a supervisor (systemd) restarts it.
+// To keep many sessions, and let pages add them, run scripts/peers.mjs: it runs one of these for each
+// (then the status also goes to it, every PEER_REPORT_MS (15000), and this exits when it goes away).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import { chromium } from 'playwright';
+import { parseLink, isLoopback } from '../live/net/link.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const link = process.argv[2] || process.env.PEER_LINK;
@@ -36,6 +39,11 @@ const ctx = await chromium.launchPersistentContext(profile, {
   headless: true,
   args: ['--autoplay-policy=no-user-gesture-required'],
 });
+// Chromium keeps pages from reaching this machine's own servers unless allowed to. Allowed only when the
+// session's signaling server is one: otherwise a session has no business with what else runs here.
+if (isLoopback(parseLink(hash)?.signal)) {
+  for (const p of ['local-network-access', 'loopback-network']) await ctx.grantPermissions([p]).catch(() => {});
+}
 // The page lives at localhost:originPort; its requests are answered by this peer's server.
 if (originPort !== port) {
   await ctx.route(`http://localhost:${originPort}/**`, async (route) => {
@@ -60,12 +68,13 @@ page.on('pageerror', (e) => log('[pageerror]', e.stack || e.message));
 page.on('crash', () => exit(1, 'page crashed'));
 
 // ?engine=off: sync the session and its files, but run no models and open no audio device.
-await page.goto(`http://localhost:${originPort}/?engine=off${hash}`);
+// ?alwayson=1: tells other always-on peers what this is, so they don't keep each other awake.
+await page.goto(`http://localhost:${originPort}/?engine=off&alwayson=1${hash}`);
 log('joined', hash.replace(/room=[^&]+/, 'room=…'));
 
 // What the peer is doing, once a minute: signaling connection, open and not-yet-open peers, session
 // load state.
-const status = () =>
+const readStatus = () =>
   page
     .evaluate(() => {
       const get = (p) => globalThis.__redaw?.runtime.loader.get(p);
@@ -83,8 +92,28 @@ const status = () =>
         session: session?.status.value,
         name: session?.current.value?.name,
       };
-    })
-    .then((s) => log('status', JSON.stringify(s)), (e) => log('status failed', e.message));
+    });
+const status = () => readStatus().then((s) => log('status', JSON.stringify(s)), (e) => log('status failed', e.message));
+
+// For scripts/peers.mjs: `peers` leaves out other always-on peers, and `heads` changes with the document.
+if (process.send) {
+  process.on('disconnect', () => exit(0, 'the service is gone'));
+  const report = async () => {
+    const s = await readStatus();
+    const more = await page.evaluate(() => {
+      const get = (p) => globalThis.__redaw?.runtime.loader.get(p);
+      const others = get('net/presence.js')?.others.value ?? {};
+      return {
+        peers: (get('net/room.js')?.openPeers() ?? []).filter((id) => !others[id]?.state?.diag?.alwaysOn).length,
+        heads: get('net/diag.js')?.report().heads.slice().sort().join(',') ?? '',
+      };
+    });
+    if (process.connected) process.send({ type: 'status', status: { ...s, ...more } });
+  };
+  const every = Number(process.env.PEER_REPORT_MS) || 15000;
+  const loop = () => report().catch((e) => log('report failed', e.message)).finally(() => setTimeout(loop, every));
+  loop();
+}
 
 // Every peer's diagnostics (net/diag.js: do its edits reach the document, does it sync), and this
 // page's own for comparison (heads that differ for long mean documents that don't converge).

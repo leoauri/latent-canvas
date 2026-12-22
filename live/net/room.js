@@ -5,7 +5,8 @@
 // Signaling: every message published on the room's topic is AES-GCM encrypted with a key derived
 // from the room secret, and is { from, to?, kind, body }:
 //   announce  (broadcast) I'm here. Sent on joining, after each reconnect to the server, and after
-//             a peer connection failed.
+//             a peer connection failed. An always-on peer's says { alwaysOn: true }: that alone
+//             doesn't wake another one that sleeps (scripts/peers.mjs).
 //   hello     (to one peer) Reply to an announce, from the peer with the larger id, so that the
 //             smaller id learns of it. The smaller id of a pair always makes the offer; there is
 //             no glare to resolve.
@@ -20,9 +21,13 @@
 import { signal } from '@preact/signals';
 import { persist, env } from '@live/runtime';
 import { connectSignaling } from './signaling.js';
+import { roomCrypto } from './roomCrypto.js';
 
 export const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
 export const CHANNELS = { mesh: 0, sync: 1, blob: 2 };
+/** Whether this page is an always-on peer (scripts/peer.mjs opens it with ?alwayson=1). */
+export const alwaysOn = new URLSearchParams(location.search).get('alwayson') === '1';
+const ANNOUNCE = alwaysOn ? { alwaysOn: true } : null;
 const RETRY_ANNOUNCE_MS = 3000;
 // A connection must open within this, or it is dropped and retried. Without a deadline a lost offer
 // or answer leaves a connection that never fails, and greet() ignores that peer from then on.
@@ -146,37 +151,6 @@ export function leave() {
 
 // ---------------------------------------------------------------------------------------------
 
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
-const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-
-async function roomCrypto(secret) {
-  const topic = 'redaw-' + hex(await crypto.subtle.digest('SHA-256', enc.encode(`redaw/topic/${secret}`)));
-  const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'HKDF', false, ['deriveKey']);
-  const key = await crypto.subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('redaw/signal'), info: new Uint8Array() },
-    base,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  );
-  return {
-    topic,
-    async seal(obj) {
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(obj)));
-      return `${b64(iv)}.${b64(ct)}`;
-    },
-    async open(data) {
-      const [iv, ct] = String(data).split('.');
-      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, key, unb64(ct));
-      return JSON.parse(dec.decode(pt));
-    },
-  };
-}
-
 function openRoom(link) {
   const conns = new Map(); // peerId -> { pc, channels: { label: RTCDataChannel }, queued, partial }
   let closed = false;
@@ -221,7 +195,7 @@ function openRoom(link) {
   // After a failure, ask everyone to reintroduce themselves (connected peers ignore it).
   function retrySoon() {
     clearTimeout(retryTimer);
-    retryTimer = setTimeout(() => !closed && publish('announce'), RETRY_ANNOUNCE_MS);
+    retryTimer = setTimeout(() => !closed && publish('announce', ANNOUNCE), RETRY_ANNOUNCE_MS);
   }
 
   // Drop a connection that isn't working and ask everyone to reintroduce themselves.
@@ -363,7 +337,7 @@ function openRoom(link) {
     .then(({ topic }) => {
       if (closed) return;
       sig = connectSignaling(link.signal, topic, {
-        onOpen: () => publish('announce'),
+        onOpen: () => publish('announce', ANNOUNCE),
         onMessage: onPublished,
         onStatus: (s) => !closed && (signalStatus.value = s),
       });

@@ -6,6 +6,7 @@
 //   history.js  this page's action history over the document: undo, restore
 //   blobs.js    content-addressed files with resumable p2p transfer
 //   prefetch.js fetches every file the open session references, as soon as it is referenced
+//   alwaysOn.js the always-on peer: sends it new sessions, manages what it keeps
 //   changes.js  published code changes: plan, try, apply, adapt
 //   presence.js ephemeral per-peer state (cursors, selection), never stored
 //   diag.js     whether edits reach the document and it syncs, reported to peers as presence
@@ -16,6 +17,7 @@ export * as shared from './shared.js';
 export * as history from './history.js';
 export * as blobs from './blobs.js';
 export * as prefetch from './prefetch.js';
+export * as alwaysOn from './alwaysOn.js';
 export * as changes from './changes.js';
 export * as presence from './presence.js';
 export * as diag from './diag.js';

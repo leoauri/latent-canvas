@@ -14,6 +14,8 @@ settings, stored in the browser (or none, for local servers like Ollama). The ch
 can also override the endpoint per browser, which bypasses the dev proxy. That is also
 how a static `npm run build` works.
 
+`npm test` runs the logic tests in `test/` (no browser needed); `e2e/` has the browser tests.
+
 ## Inspecting the page's IndexedDB
 
 The dev server relays read-only queries to an open tab (`src/db-bridge.js`), so agents and
@@ -87,6 +89,7 @@ live/           the live modules (entry: main.jsx)
   app/          the workspace you build in
   net/          multiplayer: sessions, sync, blobs (see Multiplayer)
   ui/           shared UI: floating windows, scroll memory
+scripts/peers.mjs the always-on peer service and its commands (peerKeeper.mjs, peer.mjs)
 scripts/e2e.mjs end-to-end rig: dev server + headless tabs with separate profiles (e2e/README.md)
 ```
 
@@ -250,3 +253,55 @@ sees only encrypted connection offers and peers' IP addresses, never session dat
 Peers behind strict NATs may fail to connect with STUN alone; add a TURN server to `ICE_SERVERS` in
 `live/net/room.js` if that happens.
 
+### Always-on peer
+
+A session is only available while someone who has it is online. An always-on peer is a machine that
+stays in your sessions, e.g. a Raspberry Pi. Anyone can run one, and give others access to it:
+
+```sh
+npm ci && npm run build
+node scripts/peers.mjs serve              # needs REDAW_SIGNAL_URL in .env, or PEERS_SIGNAL
+node scripts/peers.mjs invite leo --owner # prints a peer link, once
+```
+
+Paste the link under Session › Always-on peer, once per browser. Every session you create there is then
+added to the peer; it is sent again until the peer confirms it. For a session you already had, click
+**Keep this session online**.
+
+- **States**: an *active* session has a peer running (a headless browser, ~0.9 GB of memory). After 24 h
+  with nobody else there it falls *asleep*: only its files stay, and it wakes when someone opens it. One
+  you put to sleep by hand is *paused* until you wake it by hand. At most 4 run at once; the one idle
+  longest gives way, and if all are in use the next one waits.
+- **Purge** deletes a session's files from the peer. Sleeping frees memory, only purging frees disk
+  space. Nothing is purged automatically: below 1 GB of free disk the peer refuses new sessions. A purged
+  session comes back only if someone clicks **Keep this session online**.
+- **People**: `invite <name>` makes a link for someone else. They see and manage only the sessions they
+  added (10 at most, or `--max`); `--owner` links see all. `revoke <name>` ends a link.
+- **Trust**: whoever runs the peer can open and edit every session it keeps. Join links are encrypted to
+  the peer's key, so neither the signaling server nor others with a peer link can read them.
+
+On the machine itself, `list`, `wake`, `sleep`, `purge` and `people` do the same from the command line.
+`node scripts/peers.mjs` lists all commands and settings. State is in `.peer/keeper/`: it holds the
+sessions' secrets, and losing `state.json` invalidates every peer link.
+
+As a systemd user service (`~/.config/systemd/user/latent-canvas-peers.service`):
+
+```ini
+[Unit]
+Description=latent-canvas always-on peers
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/latent-canvas
+ExecStart=/usr/bin/node scripts/peers.mjs serve
+Restart=always
+RestartSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=default.target
+```
+
+`scripts/peer-update.sh`, run from a timer with `PEER_SERVICE=latent-canvas-peers.service`, keeps it up to
+date. To move a session from a peer that ran on its own (`scripts/peer.mjs`), stop and disable that peer,
+then run `node scripts/peers.mjs adopt --env-file <its env file> --name <name>`: its profile is kept in place.
