@@ -7,7 +7,8 @@
   post-commit:        commit_prompts.py commit
 
 Prompts come from Claude Code transcripts of this repo and from the page chat log
-(.redaw/chat.jsonl, written by the dev server). Candidates are the prompts written since
+(.redaw/chat.jsonl, written by the dev server). Sessions started in a parent folder count too if
+they edited a file or ran a command in the repo since the last run. Candidates are the prompts written since
 the last run, plus prompts carried over because their work was still uncommitted.
 Prompts are split into numbered sentences, and Sonnet picks the sentences that contributed
 to the staged diff (copied here verbatim, it only returns ids; omissions are marked […]),
@@ -71,6 +72,47 @@ def transcript_dirs(root):
             if d.name == mangled or d.name.startswith(mangled + "-")]
 
 
+def parent_transcript_dirs(root):
+    """Claude Code sessions started in a folder above the repo, up to the home folder."""
+    home = Path.home()
+    names = [re.sub(r"[^A-Za-z0-9]", "-", str(p)) for p in root.parents if p == home or home in p.parents]
+    return [d for base in config_dirs() for n in names if (d := base / "projects" / n).is_dir()]
+
+
+def worked_in(root, entries, since):
+    """Whether a session edited a file or ran a command in the repo after `since`."""
+    in_root = re.compile(re.escape(str(root)) + r"(?![\w.-])")
+    for e in entries:
+        content = (e.get("message") or {}).get("content")
+        if e.get("type") != "assistant" or not isinstance(content, list) or "timestamp" not in e:
+            continue
+        for block in content:
+            if block.get("type") != "tool_use" or iso_ts(e["timestamp"]) <= since:
+                continue
+            args = block.get("input") or {}
+            if block.get("name") == "Bash":
+                where = f"{e.get('cwd', '')}\n{args.get('command', '')}"
+            elif block.get("name") in ("Edit", "Write", "NotebookEdit"):
+                where = str(args.get("file_path") or args.get("notebook_path") or "")
+            else:
+                continue
+            if in_root.search(where):
+                return True
+    return False
+
+
+def read_entries(f):
+    out = []
+    for line in f.read_text().splitlines():
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(e, dict):
+            out.append(e)
+    return out
+
+
 def config_dirs():
     """~/.claude, alternate config dirs like ~/.claude-work, and $CLAUDE_CONFIG_DIR."""
     home = Path.home()
@@ -110,15 +152,15 @@ def is_noise(text):
 
 
 def from_transcripts(root, since):
-    for d in transcript_dirs(root):
+    own = transcript_dirs(root)
+    for d in [*own, *(p for p in parent_transcript_dirs(root) if p not in own)]:
         for f in sorted(d.glob("*.jsonl")):
             if f.stat().st_mtime < since:
                 continue
-            for line in f.read_text().splitlines():
-                try:
-                    e = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+            entries = read_entries(f)
+            if d not in own and not worked_in(root, entries, since):
+                continue
+            for e in entries:
                 if (e.get("isSidechain") or e.get("isMeta") or e.get("isCompactSummary")
                         or e.get("isVisibleInTranscriptOnly") or "timestamp" not in e):
                     continue
@@ -401,6 +443,8 @@ def prepare(msg_file, source):
             since = 0  # first commit
         carried, carried_agent = [], []
     fresh, fresh_agent, fresh_pooled = collect(root, since)
+    if not fresh:
+        print("commit-prompts: warning: no new prompts found since the last commit", file=sys.stderr)
     pools = merge_pools(pools, fresh_pooled)
     # A commit promoting a session's code: that session's page-chat turns are candidates too.
     promoted = [doc for doc in dict.fromkeys(PROMOTES.findall(message)) if doc in pools]

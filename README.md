@@ -58,7 +58,8 @@ curl -sH "$H" http://localhost:5173/__live/ls/redaw.net.autoMerge.jobs    # auto
 Hooks append the human prompts behind each commit to its message, verbatim. Sonnet picks the
 prompts that contributed to the staged diff from:
 
-- Claude Code transcripts of this repo;
+- Claude Code transcripts of this repo, and of sessions started in a parent folder that edited a file
+  or ran a command in it since the last commit;
 - the page chat, which the dev server logs to `.redaw/chat.jsonl` (gitignored).
 
 Prompts whose work is still uncommitted are carried over in `.git/commit-prompts/` and
