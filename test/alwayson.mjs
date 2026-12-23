@@ -36,7 +36,7 @@ async function until(what, fn, ms = 60000) {
   throw new Error(`timed out: ${what}; sessions: ${JSON.stringify(await kept())}`);
 }
 const ready = `() => ${S}?.status.value === 'ready'`;
-const mask = `() => ${L('app/timeline/layers.js')}.layers.value.length === 1`;
+const change = `() => ${S}.handle.value?.doc()?.state?.probe?.n === 1`; // something in the document, whatever the page does with it
 const openWindow = async (tab) => {
   await rig(tab, 'click', 'button[title^=Session]');
   await wait(tab, `() => !!document.querySelector('.net-always-on')`);
@@ -63,8 +63,8 @@ try {
   await rig('A', 'eval', `() => ${S}.create({ name: 'Kept' }).then(() => true)`);
   await wait('A', `() => ${S}.current.value.alwaysOn === 'added'`);
   await until('A new session was added by itself and synced', async () => (await kept()).some((s) => s.name === 'Kept' && s.state === 'active' && s.synced));
-  await rig('A', 'eval', `() => { ${L('app/timeline/layers.js')}.addMaskArea(${L('app/stack/stack.js')}.stack.value[0].id, { t: 1, dur: 2, y: 0, h: 50 }); return true; }`);
-  await wait('A', mask);
+  await rig('A', 'eval', `() => { ${S}.handle.value.change((d) => { d.state.probe = { n: 1 }; }); return true; }`);
+  await wait('A', change);
   const hash = JSON.parse(JSON.stringify(await rig('A', 'eval', '() => location.hash')));
   await until('its change was seen', async () => (await kept())[0].lastChange > 0);
   await new Promise((r) => setTimeout(r, 3000));
@@ -73,14 +73,14 @@ try {
 
   await rig('B', 'goto', hash);
   await wait('B', ready);
-  await wait('B', mask);
+  await wait('B', change);
   step('B got the session with A gone');
   await rig('B', 'close');
 
   await until('it fell asleep', async () => (await kept())[0].state === 'asleep', 40000);
   await rig('C', 'goto', hash);
   await wait('C', ready, 60000);
-  await wait('C', mask);
+  await wait('C', change);
   step('C woke it and got the session');
 
   await openWindow('C');

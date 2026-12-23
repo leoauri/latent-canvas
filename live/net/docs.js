@@ -4,7 +4,7 @@
 //
 // Document shape:
 //   { meta: { name, created }, state: { <shared key>: value, … } }
-// state holds what shared.js binds (clips, masks, stack layers); everything else stays local.
+// state holds what shared.js binds (what modules share); everything else stays local.
 import { Repo, NetworkAdapter, cbor } from '@automerge/automerge-repo';
 import { IndexedDBStorageAdapter } from '@automerge/automerge-repo-storage-indexeddb';
 import * as room from './room.js';

@@ -12,6 +12,8 @@ import * as history from '../net/history.js';
 import * as shared from '../net/shared.js';
 import * as changes from '../net/changes.js';
 import * as bundles from '../net/bundles.js';
+import * as modules from '../net/modules.js';
+import { moduleLibrary, addModule, removeModule, replaceInCode } from './moduleTools.js';
 
 const custom = (name, description, properties, required = []) => ({
   type: 'function',
@@ -39,9 +41,44 @@ export const tools = [
     ['command', 'path'],
   ),
   custom(
-    'list_modules',
-    'Module map of the live file system as seen through your overlay: every file with its load state, imports (live deps and packages), importers, exports, and your buffered (unapplied) changes. Also lists bundled packages, a running trial, and recent applied transactions (with ids). Call this first to orient yourself.',
+    'list_files',
+    'Map of the live file system as seen through your overlay: every file with its load state, imports (live deps and packages), importers, exports, and your buffered (unapplied) changes. Also lists the added modules, bundled packages, a running trial, and recent applied transactions (with ids). Call this first to orient yourself.',
     {},
+  ),
+  custom(
+    'module_library',
+    'Modules are ready-made features you can add to the session (a timeline, say). Without id: every module with what it does and whether it is added here. With id: its files and what it edits elsewhere. With id and path: the code of one file. You don\'t need to read the code to add a module.',
+    {
+      id: { type: 'string', description: 'Module id.' },
+      path: { type: 'string', description: 'With id: a file of the module, or a file it edits, as listed.' },
+    },
+  ),
+  custom(
+    'add_module',
+    'Merge a module from the library (and the modules it requires) into your overlay, without its code passing through you. The result lists its files and what overlaps with this session\'s code (conflict markers, edits that found no place), for you to resolve; then apply_changes. Once applied, its code is ordinary session code that you may change like any other.',
+    { id: { type: 'string', description: 'Module id, see module_library.' } },
+    ['id'],
+  ),
+  custom(
+    'remove_module',
+    'Take an added module out again, in your overlay: its folder is deleted and its edits to other files are merged back out (overlaps with later changes get conflict markers). Then apply_changes.',
+    { id: { type: 'string' } },
+    ['id'],
+  ),
+  custom(
+    'replace_in_code',
+    'Find and replace over many live files at once, buffered in your overlay. With module and scope it only touches code inside that module (its folder and the lines it added to other files) or only code outside it: use this to rename one side when a module\'s names collide with the session\'s. Reports the lines changed, and matches left alone on the other side.',
+    {
+      find: { type: 'string', description: 'Exact text, or a JS regular expression with regex: true.' },
+      replace: { type: 'string', description: 'The new text. With regex: $1, $& refer to the match.' },
+      module: { type: 'string', description: 'Id of an added or staged module.' },
+      scope: { type: 'string', enum: ['inside', 'outside', 'everywhere'], description: 'Default: inside if a module is given, else everywhere.' },
+      paths: { type: 'array', items: { type: 'string' }, description: 'Only these files or folders.' },
+      whole_word: { type: 'boolean', description: 'Match whole identifiers only. Default: true if find is a single identifier.' },
+      regex: { type: 'boolean' },
+      dry_run: { type: 'boolean', description: 'Only report what would change.' },
+    },
+    ['find', 'replace'],
   ),
   custom(
     'delete_file',
@@ -53,7 +90,7 @@ export const tools = [
     'apply_changes',
     'Atomically apply your overlay\'s edits: merge them onto the committed files, evaluate the new versions of changed modules and their importers, swap them into the running page, re-render, then watch the whole page for errors (from any module) for observe_ms, optionally running a check script. If anything fails the swap is rolled back, the page returns to its previous state, and the buffer is kept so you can fix and re-apply. On success the changes are committed (persisted with the open session\'s code, not written to disk) on this page only: commits are never published by themselves. When the composition depends on what you changed, describe that part with propose_bundle. If the files changed underneath you and the edits overlap, nothing is applied and the files get conflict markers to resolve.',
     {
-      label: { type: 'string', description: 'Always give one: a short, meaningful name of what the change does, e.g. "add reverb operator" (shown in history; not file names).' },
+      label: { type: 'string', description: 'Always give one: a short, meaningful name of what the change does, e.g. "add reverb" (shown in history; not file names).' },
       intent: { type: 'string', description: 'Optional: one or two sentences on why / how to use it.' },
       observe_ms: { type: 'integer', description: 'How long to watch for errors after the swap. Default 800.' },
       check: {
@@ -98,7 +135,7 @@ export const tools = [
   ),
   custom(
     'history_list',
-    'Document history: this peer\'s recent actions on the shared session state (masks, layer stack, …), newest first, with ids. Not code: see list_modules for code transactions.',
+    'Document history: this peer\'s recent actions on the shared session state, newest first, with ids. Not code: see list_files for code transactions.',
     { limit: { type: 'integer', description: 'Default 30.' } },
   ),
   custom(
@@ -114,7 +151,7 @@ export const tools = [
   ),
   custom(
     'history_restore',
-    'Set shared state back to how it was at a document-history action: at = "<id>" (after it) or "before:<id>". Restrict to one key (e.g. "masks") and optionally one entity id of that key. E.g. "the masks as they were before X": find X with history_list, then at "before:<X id>", key "masks".',
+    'Set shared state back to how it was at a document-history action: at = "<id>" (after it) or "before:<id>". Restrict to one key and optionally one entity id of that key. E.g. "the notes as they were before X": find X with history_list, then at "before:<X id>", key "notes".',
     {
       at: { type: 'string' },
       key: { type: 'string' },
@@ -124,22 +161,23 @@ export const tools = [
   ),
   custom(
     'propose_bundle',
-    'Propose a bundle for the user to approve and publish to everyone in the session: a diff, written by you, of the code changes the composition depends on (how sound is produced or transformed, models, layer functions, data formats), and nothing else: leave out this page\'s own views, tools and UI tweaks. Peers\' agents read it to understand the intent and apply or adapt it to their own code, so make it a minimal, coherent diff of the shared code. Write it as exact-text edits against the code as it now is (you applied the change already): each new_str must be in the committed file, each old_str is what the code was before (it must be unique in a peer\'s copy of the file, so include enough context). Calling it again replaces the proposal. The user approves it in the chat; after that a note gives the published change\'s id.',
+    'Propose a bundle for the user to approve and publish to everyone in the session: a diff, written by you, of the code changes the composition depends on (how sound is produced or transformed, models, data formats), and nothing else: leave out this page\'s own views, tools and UI tweaks. Peers\' agents read it to understand the intent and apply or adapt it to their own code, so make it a minimal, coherent diff of the shared code. Write it as exact-text edits against the code as it now is (you applied the change already): each new_str must be in the committed file, each old_str is what the code was before (it must be unique in a peer\'s copy of the file, so include enough context). To share a module you added, pass module: its code goes in by itself, as it now is, and patch holds only what else is needed to make it work here (if anything). Calling it again replaces the proposal. The user approves it in the chat; after that a note gives the published change\'s id.',
     {
-      name: { type: 'string', description: 'Short meaningful name of what the bundle does, e.g. "pitch layer function".' },
+      name: { type: 'string', description: 'Short meaningful name of what the bundle does, e.g. "pitch shifter".' },
       intent: { type: 'string', description: 'What it does for the composition and how to use it: peers and their agents read this to adapt it.' },
       patch: {
         type: 'array',
         items: { type: 'object' },
         description: 'Files: { path, edits: [{ old_str, new_str }] } | { path, create: full text } | { path, delete: true }.',
       },
+      module: { type: 'string', description: 'Id of an added module to share with this bundle.' },
       follows: { type: 'string', description: 'If this bundle refines, fixes or extends a change published earlier (yours or a peer\'s, see list_published), that change\'s id. Omit for unrelated changes.' },
     },
-    ['name', 'intent', 'patch'],
+    ['name', 'intent'],
   ),
   custom(
     'onboarding_guide',
-    'A tiny "this is new" guide: arrows with a few words pointing at controls. With a bundle waiting for approval it is attached to it: shown to the user when your turn ends, and to peers who preview the published change (add one when a bundle brings visible controls). Without a bundle it is shown right away, for this page only: use it only when a new control of yours might be missed. It is checked now (each step resolved in the live page, windows opened and closed again) and the result says per step what it found; fix steps that fail. Steps (1-4 is best, max 6), all shown at once: { target: CSS selector or list (first visible match), text: 3-10 words, side?: top|bottom|left|right, open?: { window: kind, props?, match? } (look inside a floating window of that kind; one is opened if none is: windows are local UI, so this has no side effects), within?: selector to search in, click?: selector(s) of inert navigation to click first (only [role=tab], summary, [aria-expanded] or [data-inert]; mark your own view-only toggles data-inert), fallback?: { target, text } }. Never cause side effects to show something: when the new thing only exists after a real action (e.g. adding a layer), point a fallback at the nearest inert element that would do it (the button) and say in 5-10 words what would happen. Give your new elements stable class names so selectors stay valid.',
+    'A tiny "this is new" guide: arrows with a few words pointing at controls. With a bundle waiting for approval it is attached to it: shown to the user when your turn ends, and to peers who preview the published change (add one when a bundle brings visible controls). Without a bundle it is shown right away, for this page only: use it only when a new control of yours might be missed. It is checked now (each step resolved in the live page, windows opened and closed again) and the result says per step what it found; fix steps that fail. Steps (1-4 is best, max 6), all shown at once: { target: CSS selector or list (first visible match), text: 3-10 words, side?: top|bottom|left|right, open?: { window: kind, props?, match? } (look inside a floating window of that kind; one is opened if none is: windows are local UI, so this has no side effects), within?: selector to search in, click?: selector(s) of inert navigation to click first (only [role=tab], summary, [aria-expanded] or [data-inert]; mark your own view-only toggles data-inert), fallback?: { target, text } }. Never cause side effects to show something: when the new thing only exists after a real action (e.g. adding an item), point a fallback at the nearest inert element that would do it (the button) and say in 5-10 words what would happen. Give your new elements stable class names so selectors stay valid.',
     {
       title: { type: 'string', description: 'Short name of the feature, shown as "New: <title>".' },
       steps: { type: 'array', items: { type: 'object' } },
@@ -149,7 +187,7 @@ export const tools = [
   custom(
     'session_code',
     'What the open session\'s own code is: each session runs the base (the live/ folder) plus what was committed while it was open (its layer), so code differs between sessions. Without path: the session and its own files, each added/modified/deleted relative to the base (stale: made from an older base). With path: a line diff of that file, base -> this session.',
-    { path: { type: 'string', description: 'A file to diff against the base, e.g. "app/stack/bakeRender.js".' } },
+    { path: { type: 'string', description: 'A file to diff against the base, e.g. "app/Workspace.jsx".' } },
   ),
   custom('list_published', 'Code changes published in the session (by anyone), with whether each applies cleanly here.', {}),
   custom(
@@ -203,7 +241,12 @@ function validate(input, spec) {
 }
 
 const SPECS = {
-  list_modules: {},
+  list_files: {},
+  list_modules: {}, // its name until modules existed: chats started then still call it
+  module_library: { id: 'string?', path: 'string?' },
+  add_module: { id: 'string' },
+  remove_module: { id: 'string' },
+  replace_in_code: { find: 'string', replace: 'string', module: 'string?', scope: 'string?', paths: 'array?', whole_word: 'boolean?', regex: 'boolean?', dry_run: 'boolean?' },
   delete_file: { path: 'string' },
   apply_changes: { label: 'string?', intent: 'string?', follows: 'string?', observe_ms: 'integer?', check: 'string?', include_console_errors: 'boolean?' },
   discard_changes: { paths: 'array?' },
@@ -214,7 +257,7 @@ const SPECS = {
   history_diff: { id: 'string' },
   history_undo: { id: 'string?' },
   history_restore: { at: 'string', key: 'string?', id: 'string?' },
-  propose_bundle: { name: 'string', intent: 'string', patch: 'array', follows: 'string?' },
+  propose_bundle: { name: 'string', intent: 'string', patch: 'array?', module: 'string?', follows: 'string?' },
   onboarding_guide: { title: 'string?', steps: 'array' },
   list_published: {},
   session_code: { path: 'string?' },
@@ -268,8 +311,17 @@ async function runToolInner(block, ctx) {
     const problem = validate(input, spec);
     if (problem) return fail(id, JSON.stringify({ INVALID_INPUT: problem, received: input }));
     switch (name) {
+      case 'list_files':
       case 'list_modules':
         return ok(id, moduleMap(fs));
+      case 'module_library':
+        return ok(id, await moduleLibrary(input, fs));
+      case 'add_module':
+        return ok(id, await addModule(input, fs));
+      case 'remove_module':
+        return ok(id, removeModule(input, fs));
+      case 'replace_in_code':
+        return ok(id, replaceInCode({ ...input, paths: input.paths?.map(livePath) }, fs));
       case 'delete_file':
         fs.remove(livePath(input.path));
         return ok(id, `Buffered deletion of ${livePath(input.path)}. Call apply_changes to run it.`);
@@ -431,6 +483,8 @@ function moduleMap(fs) {
   lines.push(`# Your overlay: ${fs.id} (${pending.size} unapplied)`);
   const own = vfs.layerStatus().length;
   lines.push(`# Session: "${whereNow().name}", ${own ? `${own} file(s) of its own over the base (session_code)` : 'runs the base'}`);
+  const added = [...vfs.modulesIn(fs.id).values()];
+  if (added.length) lines.push(`# Modules: ${added.map((m) => `${m.id} ${m.version}${vfs.modules.has(m.id) ? '' : ' (staged)'}`).join(', ')}`);
   const t = vfs.trial;
   if (t) lines.push(`# On trial: overlay ${t.overlayId}${t.overlayId === fs.id ? ' (yours)' : ''}`);
   const hist = vfs.history.slice(-8).reverse();
@@ -605,7 +659,7 @@ const clip = (s, n = 20000) => (s.length > n ? s.slice(0, n) + `… (${s.length 
 
 // ---- approval ------------------------------------------------------------------------------
 
-/** The bundle this chat proposed, waiting for the user's approval ({ label, intent?, follows?, patch, guide? }), or null. */
+/** The bundle this chat proposed, waiting for the user's approval ({ label, intent?, follows?, patch, module?, guide? }), or null. */
 export function pendingBundle(session) {
   const a = session.approval?.value;
   return a?.patch ? a : null;
@@ -616,9 +670,15 @@ function proposeBundle(id, input, session) {
   if (!session) return fail(id, 'propose_bundle needs a chat session.');
   const bad = badFollows(id, input);
   if (bad) return bad;
+  const m = input.module ? vfs.modules.get(input.module) : null;
+  if (input.module && !m) return fail(id, `Module "${input.module}" is not added here (staged modules must be applied first).`);
+  const known = m && modules.publishedAs(m.id);
+  if (known) return fail(id, `Module "${m.id}" is published already, as ${known.id}. Propose what you changed since as a patch, with follows: ${JSON.stringify(known.id)}.`);
+  if (!m && !input.patch?.length) return fail(id, 'Give a patch, or a module.');
   let patch;
   try {
-    patch = changes.validatePatch(input.patch);
+    patch = input.patch?.length ? changes.validatePatch(input.patch) : [];
+    if (m) modules.sharedPatch(m, patch);
   } catch (e) {
     return fail(id, `Invalid patch: ${e.message}`);
   }
@@ -645,12 +705,13 @@ function proposeBundle(id, input, session) {
     intent: input.intent,
     ...(input.follows ? { follows: input.follows } : {}),
     patch,
+    ...(m ? { module: m.id } : {}),
     ...(prev?.guide ? { guide: prev.guide } : {}),
   };
   saveSession(session);
   return ok(
     id,
-    `Proposed "${input.name.trim()}" (${patch.map((f) => f.path).join(', ')}) for the user's approval${input.follows ? `, following ${input.follows}` : ''}. ${prev?.guide ? 'Its onboarding guide is kept; call onboarding_guide again if the controls changed.' : 'If it brings visible controls, add an onboarding_guide.'} Then end your turn.`,
+    `Proposed "${input.name.trim()}" (${[m && `module ${m.id}`, ...patch.map((f) => f.path)].filter(Boolean).join(', ')}) for the user's approval${input.follows ? `, following ${input.follows}` : ''}. ${prev?.guide ? 'Its onboarding guide is kept; call onboarding_guide again if the controls changed.' : 'If it brings visible controls, add an onboarding_guide.'} Then end your turn.`,
   );
 }
 
@@ -696,7 +757,14 @@ export function approve(session) {
   }
   if (!changes.canPublish()) return { ok: false, message: 'No multiplayer session is open to publish to.' };
   const follows = a.follows && changes.published.value.some((c) => c.id === a.follows) ? a.follows : undefined;
-  const c = changes.publish({ name: a.label, intent: a.intent, patch: a.patch, follows, guide: a.guide });
+  let c;
+  try {
+    c = a.module
+      ? modules.publish(a.module, { extra: a.patch, name: a.label, intent: a.intent, follows, guide: a.guide })
+      : changes.publish({ name: a.label, intent: a.intent, patch: a.patch, follows, guide: a.guide, deps: modules.modulesTouched(a.patch) });
+  } catch (e) {
+    return { ok: false, message: String(e?.message || e) };
+  }
   bundles.record(c, { sessionId: session.id, entries: [], guide: a.guide });
   session.approval.value = null;
   saveSession(session);

@@ -8,9 +8,8 @@
   const L = __redaw.runtime.loader;
   const AM = __redaw.vendor['@automerge/automerge-repo']?.Automerge;
   const m = {
-    stack: () => L.get('app/stack/stack.js'),
-    masks: () => L.get('app/timeline/layers.js'),
-    clips: () => L.get('app/timeline/clips.js'),
+    shapes: () => L.get('modules/shapes/store.js'), // the fixture modules the driver adds
+    drawings: () => L.get('modules/drawings/store.js'),
     history: () => L.get('net/history.js'),
     shared: () => L.get('net/shared.js'),
     session: () => L.get('net/session.js'),
@@ -123,21 +122,21 @@
     for (const k of Object.keys(rest)) if (k.startsWith('stress')) delete rest[k];
     const heads = doc && AM ? AM.getHeads(doc) : [];
     const sig = {
-      stack: m.stack().stack.value.map(({ inputDevice, funcChat, armed, ...l }) => l),
-      masks: m.masks().layers.value,
-      masked: m.masks().masked.value,
-      clips: m.clips().clips.value.filter((c) => !c.recording).map(({ data, ...c }) => ({ ...c, n: data?.length })),
+      shapes: m.shapes().shapes.value.map(({ mic, ...s }) => s),
+      tags: m.shapes().tags.value,
+      starred: m.shapes().starred.value,
+      drawings: m.drawings().drawings.value.map(({ points, ...d }) => ({ ...d, n: points?.length })),
     };
     const out = {
       heads: fnv(heads.slice().sort().join(',')),
       doc: fnv(stable(rest)),
       view: Object.fromEntries(Object.entries(sig).map(([k, v]) => [k, fnv(stable(v))])),
-      counts: { layers: sig.stack.length, masks: sig.masks.length, clips: sig.clips.length, published: m.changes().published.value.length, history: m.history().entries.value.length },
+      counts: { shapes: sig.shapes.length, tags: sig.tags.length, drawings: sig.drawings.length, published: m.changes().published.value.length, history: m.history().entries.value.length },
       peers: m.room().openPeers().length,
       presence: Object.keys(m.presence().others.value).length,
       status: m.session().status.value,
       recovery: document.querySelector('[data-recovery]')?.dataset.recovery ?? null,
-      app: !!document.querySelector('.timeline'),
+      app: !!document.querySelector('.canvas'),
       invariants: invariants(rest),
     };
     if (bytes && doc && AM) {
@@ -158,26 +157,19 @@
     const bad = [];
     const add = (s) => bad.length < 20 && bad.push(s);
     const fin = (x) => typeof x === 'number' && Number.isFinite(x);
-    const stack = m.stack().stack.value;
-    const types = m.stack().LAYER_TYPES;
     const ids = new Set();
-    for (const l of stack) {
-      if (!l || typeof l.id !== 'string') add('stack: layer without id');
-      else if (ids.has(l.id)) add(`stack: duplicate ${l.id}`);
-      ids.add(l?.id);
-      if (l && !types[l.type]) add(`stack: layer ${l.id} has type ${JSON.stringify(l.type)}`);
-      if (l && typeof l.name !== 'string') add(`stack: layer ${l.id} without name`);
+    for (const x of m.shapes().shapes.value) {
+      if (!x || typeof x.id !== 'string') add('shapes: shape without id');
+      else if (ids.has(x.id)) add(`shapes: duplicate ${x.id}`);
+      ids.add(x?.id);
+      if (x && !['x', 'y', 'w', 'h'].every((f) => fin(x[f]))) add(`shape ${x.id}: non-finite geometry`);
+      if (x && typeof x.label !== 'string') add(`shape ${x.id}: no label`);
     }
-    const masked = m.masks().masked.value;
-    for (const k of Object.keys(masked)) if (!ids.has(k)) add(`masked: orphan ${k}`);
-    for (const mk of m.masks().layers.value) {
-      if (!['t', 'dur', 'y', 'h'].every((f) => fin(mk[f]))) add(`mask ${mk.id}: non-finite geometry`);
-      if (!ids.has(mk.layerId)) add(`mask ${mk.id}: orphan of ${mk.layerId}`);
-    }
-    for (const c of m.clips().clips.value) {
-      if (c.recording) continue;
-      if (!['t', 'y', 'rate', 'dim', 'length'].every((f) => fin(c[f]))) add(`clip ${c.id}: non-finite fields`);
-      else if (c.data?.length !== c.length * c.dim) add(`clip ${c.id}: data ${c.data?.length} != ${c.length}*${c.dim}`);
+    for (const k of Object.keys(m.shapes().starred.value)) if (!ids.has(k)) add(`starred: orphan ${k}`);
+    for (const t of m.shapes().tags.value) if (!ids.has(t.shape)) add(`tag ${t.id}: orphan of ${t.shape}`);
+    for (const d of m.drawings().drawings.value) {
+      if (!['x', 'y', 'length'].every((f) => fin(d[f]))) add(`drawing ${d.id}: non-finite fields`);
+      else if (d.points?.length !== d.length) add(`drawing ${d.id}: ${d.points?.length} points, not ${d.length}`);
     }
     // Document: list keys' order and items agree.
     for (const [key, v] of Object.entries(doc?.state ?? {})) {
@@ -211,89 +203,47 @@
   const reportTimer = setInterval(report, cfg.reportMs ?? 2000);
 
   // ---- chaos ---------------------------------------------------------------------------------
-  const TYPES = ['latent', 'operator', 'audio-in', 'audio-out'];
-  const randArea = () => ({ t: Math.random() * 20, dur: 0.5 + Math.random() * 5, y: Math.random() * 400 - 200, h: 10 + Math.random() * 80 });
-  const newClip = () => {
-    const length = 4 + rnd(12);
-    const dim = 4;
-    const data = new Float32Array(length * dim).map(() => Math.random());
-    return { id: crypto.randomUUID(), t: Math.random() * 20, y: Math.random() * 400 - 200, rate: 4, dim, length, data };
-  };
+  const randRect = () => ({ x: Math.random() * 800, y: Math.random() * 600, w: 10 + Math.random() * 80, h: 10 + Math.random() * 80 });
+  const randPoints = () => new Float32Array(16 + 2 * rnd(24)).map(() => Math.random() * 50);
   const drags = new Set();
-  /** Moves a clip 25 times a second for ms, like a pointer drag. */
+  /** Moves a drawing 25 times a second for ms, like a pointer drag. */
   function drag(id, ms = 1000) {
-    const C = m.clips();
-    const c = C.clips.value.find((x) => x.id === id);
-    if (!c) return;
+    const d = m.drawings().drawings.value.find((x) => x.id === id);
+    if (!d) return;
     let k = 0;
     const iv = setInterval(() => {
       if (++k * 40 > ms) return void (clearInterval(iv), drags.delete(iv));
-      m.clips().updateClip(id, { t: c.t + k * 0.05, y: c.y + Math.sin(k) * 5 });
+      m.drawings().updateDrawing(id, { x: d.x + k * 2, y: d.y + Math.sin(k) * 5 });
     }, 40);
     drags.add(iv);
   }
 
+  const shape = () => pick(m.shapes().shapes.value);
+  const drawing = () => pick(m.drawings().drawings.value);
+  /** An action on a random shape or drawing, if there is one. */
+  const on = (get, fn) => () => {
+    const x = get();
+    return x && fn(x);
+  };
   const actions = {
-    'layer.insert': () => m.stack().stack.value.length < 12 && m.stack().insertLayer(pick(TYPES, 0)),
-    'layer.remove': () => {
-      const s = m.stack().stack.value;
-      if (s.length > 2) m.stack().removeStackLayer(pick(s).id);
-    },
-    'layer.rename': () => {
-      const l = pick(m.stack().stack.value);
-      l && m.stack().updateStackLayer(l.id, { name: `${name} ${rnd(1000)}` });
-    },
-    'layer.hue': () => {
-      const l = pick(m.stack().stack.value);
-      l && m.stack().updateStackLayer(l.id, { hue: rnd(360) });
-    },
-    'layer.move': () => {
-      const s = m.stack().stack.value;
-      const l = pick(s);
-      l && m.stack().moveLayer(l.id, rnd(s.length + 1));
-    },
-    'layer.passThrough': () => {
-      const l = pick(m.stack().stack.value.filter((x) => x.type === 'latent'));
-      l && m.stack().togglePassThrough(l.id);
-    },
-    'mask.add': () => {
-      const l = pick(m.stack().stack.value);
-      l && m.masks().addMaskArea(l.id, randArea());
-    },
-    'mask.cut': () => {
-      const l = pick(m.stack().stack.value);
-      l && m.masks().cutMaskArea(l.id, randArea());
-    },
-    'mask.clear': () => {
-      const l = pick(m.stack().stack.value);
-      l && m.masks().clearMask(l.id);
-    },
-    'clip.add': () => {
-      const owner = pick(m.stack().stack.value.filter((l) => l.type === 'latent')); // every clip is on a latent layer
-      if (owner && m.clips().clips.value.length < 30) m.clips().addClip({ ...newClip(), layer: owner.id });
-    },
-    'clip.remove': () => {
-      const c = pick(m.clips().clips.value);
-      c && m.clips().removeClip(c.id);
-    },
-    'clip.move': () => {
-      const c = pick(m.clips().clips.value);
-      c && m.clips().updateClip(c.id, { t: Math.random() * 20, y: Math.random() * 400 - 200 });
-    },
-    'clip.drag': () => {
-      const c = pick(m.clips().clips.value);
-      c && drag(c.id);
-    },
-    'clip.front': () => {
-      const c = pick(m.clips().clips.value);
-      c && m.clips().bringToFront(c.id);
-    },
-    'clip.select': () => {
-      const c = pick(m.clips().clips.value);
-      m.clips().selectedId.value = c?.id ?? null;
-    },
+    'shape.add': () => m.shapes().shapes.value.length < 12 && m.shapes().addShape(randRect()),
+    'shape.remove': () => m.shapes().shapes.value.length > 2 && m.shapes().removeShape(shape().id),
+    'shape.rename': on(shape, (s) => m.shapes().updateShape(s.id, { label: `${name} ${rnd(1000)}` })),
+    'shape.hue': on(shape, (s) => m.shapes().updateShape(s.id, { hue: rnd(360) })),
+    'shape.reorder': on(shape, (s) => m.shapes().moveShape(s.id, rnd(m.shapes().shapes.value.length + 1))),
+    'shape.star': on(shape, (s) => m.shapes().toggleStar(s.id)),
+    'tag.add': on(shape, (s) => m.shapes().addTag(s.id, `${name} ${rnd(1000)}`)),
+    'tag.clear': on(shape, (s) => m.shapes().clearTags(s.id)),
+    'drawing.add': () => m.drawings().drawings.value.length < 30 && m.drawings().addDrawing({ ...randRect(), points: randPoints() }),
+    'drawing.remove': on(drawing, (d) => m.drawings().removeDrawing(d.id)),
+    'drawing.move': on(drawing, (d) => m.drawings().updateDrawing(d.id, { x: Math.random() * 800, y: Math.random() * 600 })),
+    'drawing.drag': on(drawing, (d) => drag(d.id)),
+    'drawing.redraw': on(drawing, (d) => {
+      const points = randPoints();
+      m.drawings().updateDrawing(d.id, { points, length: points.length });
+    }),
     cursor: () => {
-      const el = document.querySelector('.timeline');
+      const el = document.querySelector('.canvas');
       el?.dispatchEvent(new PointerEvent('pointermove', { clientX: 50 + rnd(700), clientY: 50 + rnd(600), bubbles: true }));
     },
     undo: () => m.history().undoLast(),
@@ -304,9 +254,9 @@
     },
   };
   const DEFAULT_WEIGHTS = {
-    'layer.insert': 3, 'layer.remove': 2, 'layer.rename': 4, 'layer.hue': 3, 'layer.move': 3, 'layer.passThrough': 1,
-    'mask.add': 4, 'mask.cut': 2, 'mask.clear': 1,
-    'clip.add': 3, 'clip.remove': 2, 'clip.move': 4, 'clip.drag': 1, 'clip.front': 1, 'clip.select': 2,
+    'shape.add': 3, 'shape.remove': 2, 'shape.rename': 4, 'shape.hue': 3, 'shape.reorder': 3, 'shape.star': 2,
+    'tag.add': 4, 'tag.clear': 1,
+    'drawing.add': 3, 'drawing.remove': 2, 'drawing.move': 4, 'drawing.drag': 1, 'drawing.redraw': 1,
     cursor: 6, undo: 2, restore: 0.3,
   };
 
@@ -326,62 +276,41 @@
 
   // ---- targeted scenarios ---------------------------------------------------------------------
   /** Everyone calls this at the same moment with the same target: edit vs remove races. */
-  function race({ role, layerId, clipId }) {
-    const S = m.stack();
+  function race({ role, shapeId, drawingId }) {
+    const S = m.shapes(), D = m.drawings();
     if (role === 'remove') {
-      if (layerId) act('race.removeLayer', () => S.removeStackLayer(layerId));
-      if (clipId) act('race.removeClip', () => m.clips().removeClip(clipId));
+      act('race.removeShape', () => S.removeShape(shapeId));
+      act('race.removeDrawing', () => D.removeDrawing(drawingId));
     } else {
-      if (layerId) {
-        act('race.editLayer', () => S.updateStackLayer(layerId, { name: `${name} race`, hue: rnd(360) }));
-        act('race.maskLayer', () => m.masks().addMaskArea(layerId, randArea()));
-      }
-      if (clipId) act('race.editClip', () => m.clips().updateClip(clipId, { t: Math.random() * 20 }));
+      act('race.editShape', () => S.updateShape(shapeId, { label: `${name} race`, hue: rnd(360) }));
+      act('race.tagShape', () => S.addTag(shapeId, name));
+      act('race.editDrawing', () => D.updateDrawing(drawingId, { x: Math.random() * 800 }));
     }
   }
 
   /** Writes malformed values straight into the document, as buggy or hostile peer code could. */
   function poison(kind) {
     const h = handle();
-    const first = (d, key) => d.state?.[key]?.order?.[0];
+    const edit = (key, fn) => (d) => {
+      const id = d.state?.[key]?.order?.[0];
+      if (id) fn(d.state[key].items, String(id));
+    };
+    const push = (key, fields) => (d) => {
+      const id = crypto.randomUUID();
+      d.state[key].items[id] = { id, ...fields };
+      d.state[key].order.push(id);
+    };
     const P = {
-      'layer-bad-type': (d) => {
-        const id = first(d, 'stack.layers');
-        if (id) d.state['stack.layers'].items[id].type = 'bogus';
-      },
-      'layer-no-fields': (d) => {
-        const id = crypto.randomUUID();
-        d.state['stack.layers'].items[id] = { id };
-        d.state['stack.layers'].order.push(id);
-      },
-      'layer-name-object': (d) => {
-        const id = first(d, 'stack.layers');
-        if (id) d.state['stack.layers'].items[id].name = { evil: true };
-      },
-      'order-unknown-id': (d) => d.state['stack.layers'].order.push('no-such-layer'),
-      'item-null': (d) => {
-        const id = first(d, 'timeline.layers');
-        if (id) d.state['timeline.layers'].items[id] = null;
-      },
-      'mask-nan': (d) => {
-        const id = first(d, 'timeline.layers');
-        if (id) d.state['timeline.layers'].items[id].dur = 'NaN';
-      },
-      'clip-bad-length': (d) => {
-        const id = first(d, 'timeline.clips');
-        if (id) d.state['timeline.clips'].items[id].length = -5;
-      },
-      'clip-missing-hash': (d) => {
-        const id = crypto.randomUUID();
-        d.state['timeline.clips'].items[id] = { id, t: 1, y: 0, rate: 4, dim: 4, length: 4, dataHash: 'f'.repeat(64) };
-        d.state['timeline.clips'].order.push(id);
-      },
-      'masked-string': (d) => (d.state['timeline.masked'] = 'nope'),
-      'state-key-array': (d) => (d.state['stack.layers'] = []),
-      'huge-string': (d) => {
-        const id = first(d, 'stack.layers');
-        if (id) d.state['stack.layers'].items[id].name = 'x'.repeat(2_000_000);
-      },
+      'bad-type': edit('shapes', (items, id) => (items[id].w = 'wide')),
+      'no-fields': push('shapes', {}),
+      'label-object': edit('shapes', (items, id) => (items[id].label = { evil: true })),
+      'order-unknown-id': (d) => d.state.shapes.order.push('no-such-shape'),
+      'item-null': edit('shapes.tags', (items, id) => (items[id] = null)),
+      'bad-length': edit('drawings', (items, id) => (items[id].length = -5)),
+      'missing-file': push('drawings', { x: 1, y: 0, length: 4, hash: `sha256-${'f'.repeat(64)}` }),
+      'map-string': (d) => (d.state['shapes.starred'] = 'nope'),
+      'state-key-array': (d) => (d.state.shapes = []),
+      'huge-string': edit('shapes', (items, id) => (items[id].label = 'x'.repeat(2_000_000))),
       'change-bad': (d) => {
         d.code ??= {};
         d.code.changes ??= {};
@@ -429,14 +358,15 @@
 
   // ---- code changes ----------------------------------------------------------------------------
   const tool = (tname, input) => m.tools().runTool({ id: `stress-${Math.random()}`, name: tname, input }, {});
-  /** A code change through the agent's tools (published automatically). shared: one file everyone edits. */
+  /** A code change through the agent's tools, then published. shared: one file everyone edits. */
   async function codeChange({ file = `stress/${name}.js`, follows } = {}) {
     const path = file;
     const cur = __redaw.runtime.vfs.readCommitted(`live/${path}`) ?? __redaw.runtime.vfs.readCommitted(path);
     const line = `export const v_${name.replace(/\W/g, '_')}_${rnd(1e6)} = ${rnd(1000)};\n`;
     const r1 = await tool('str_replace_based_edit_tool', cur == null ? { command: 'create', path, file_text: line } : { command: 'create', path, file_text: cur + line });
-    const r2 = await tool('apply_changes', { label: `${name} edits ${path}`, follows, observe_ms: 100 });
-    const id = r2.content.match(/as change (\w+)/)?.[1] ?? null;
+    const r2 = await tool('apply_changes', { label: `${name} edits ${path}`, observe_ms: 100 });
+    const entry = r2.content.match(/committed as (\S+):/)?.[1];
+    const id = entry ? m.changes().publish({ name: `${name} edits ${path}`, from: { entries: [entry] }, follows }).id : null;
     say('event', { kind: 'code-change', path, ok: !r2.is_error, published: id, result: String(r2.content).slice(0, 300), edit: String(r1.content).slice(0, 120) });
     return id;
   }

@@ -1,4 +1,4 @@
-// The page's one anira module instance and inference context, shared by every model layer.
+// The page's one anira module instance and inference context, shared by every model.
 // Both live in persisted signals so they survive module swaps (the Workers keep running).
 // The context's Workers import the worker module (src/anira-worker.js), which defines the ONNX
 // Runtime Web engine; models run there (lib/streamModel.js), several threads per inference.

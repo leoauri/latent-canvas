@@ -36,7 +36,7 @@ export async function sessionChangeNote(s, prev, now = whereNow()) {
     own.length ? `This session's own files: ${list(own.map((f) => `${f.path} (${f.kind})`))}. session_code shows how they differ from the base.` : 'This session has no code of its own: it runs the base.',
     missing.length ? `What you committed in "${prev.name}" to ${list(missing)} is not in this session's code. Don't redo it here unless the user asks for that.` : null,
     stale.length ? `Your unapplied edits to ${list(stale)} were made on the other code; they will be merged onto this code when applied. Re-read those files first.` : null,
-    `revert_applied and the recent transactions in list_modules now refer to this session's history.`,
+    `revert_applied and the recent transactions in list_files now refer to this session's history.`,
   ]
     .filter(Boolean)
     .join('\n');

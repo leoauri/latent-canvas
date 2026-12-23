@@ -1,6 +1,6 @@
 // Your bundles: the named groups of changes your chats' agents built and you approved, remembered
 // on this machine with whether you currently publish them. The published copy lives in the session
-// document (code.changes, see changes.js), like tracks and masks: every peer holds it and gets it
+// document (code.changes, see changes.js), like the shared state: every peer holds it and gets it
 // on joining, for as long as the session exists. Unpublishing deletes it from there (peers who
 // applied it keep their code); publishing again restores the same change under the same id.
 //

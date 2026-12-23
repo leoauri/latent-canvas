@@ -1,6 +1,7 @@
 // `@live/runtime`: what the bootstrap offers to live modules.
 //   import { vfs, loader, persist, env, logs, chatLog } from '@live/runtime';
 import { signal } from '@preact/signals';
+import builtLibrary from 'virtual:module-library';
 import { readLog, onLog, record, reportError, formatValue, errorText } from './errors.js';
 import { VFS } from './vfs.js';
 
@@ -60,6 +61,14 @@ export function chatArchive(id, record) {
   flush();
 }
 
+/** The module library (modules/ on disk, see vite/modules.js): read afresh in dev, as built otherwise. */
+export async function moduleLibrary() {
+  if (!import.meta.env.DEV) return builtLibrary ?? [];
+  const res = await fetch('/__live/modules', { headers: { 'x-redaw': '1' } });
+  if (!res.ok) throw new Error(`the module library is not available (${res.status})`);
+  return (await res.json()).modules;
+}
+
 export function createRuntime({ vfs, loader, env }) {
   const vfsVersion = signal(0);
   vfs.subscribe(() => (vfsVersion.value = vfs.version));
@@ -86,6 +95,7 @@ export function createRuntime({ vfs, loader, env }) {
     persist,
     chatLog: (role, text, opts) => chatLog(role, text, { session: vfs.layerId, ...opts }),
     chatArchive,
+    moduleLibrary,
     vfsVersion, // read .value inside a component to re-render on VFS changes
     runScript,
     logs: { read: readLog, on: onLog, record, reportError, format: formatValue, errorText },

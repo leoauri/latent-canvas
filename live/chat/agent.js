@@ -254,7 +254,7 @@ function toWire(messages) {
   for (const { role, content, context, sessionNote } of messages) {
     if (typeof content === 'string') {
       let text = sessionNote ? `<session_change>\n${sessionNote}\n</session_change>\n\n${content}` : content;
-      if (context) text += `\n\n<module_map note="output of list_modules when this message was sent">\n${context}\n</module_map>`;
+      if (context) text += `\n\n<module_map note="output of list_files when this message was sent">\n${context}\n</module_map>`;
       out.push({ role, content: text });
       continue;
     }

@@ -1,5 +1,5 @@
 // Page-state persistence in IndexedDB. Stores: kv (structured-clone values by key),
-// blobs (large typed arrays, e.g. clip vectors), chats (full transcripts by id).
+// blobs (large typed arrays), chats (full transcripts by id).
 import { persist } from '@live/runtime';
 
 const STORES = ['kv', 'blobs', 'chats'];

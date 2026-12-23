@@ -32,7 +32,7 @@ const short = (h) => h.slice(7, 15);
 // ---- references --------------------------------------------------------------------------
 
 // Where a string sits in the document, readably: 'state' dropped, list items' ids dropped
-// ('stack.items.<id>.model' -> 'stack.model'), deep paths cut to their first and last key.
+// ('notes.items.<id>.image' -> 'notes.image'), deep paths cut to their first and last key.
 function where(path) {
   let segs = path[0] === 'state' ? path.slice(1) : path;
   segs = segs.filter((s, i) => s !== 'items' && segs[i - 1] !== 'items');
@@ -59,11 +59,19 @@ function scanDoc(doc, out = new Map()) {
   return out;
 }
 
-/** The file-hash lists of the models on a document's stack layers. */
-const modelGroups = (doc) =>
-  Object.values(doc?.state?.['stack.layers']?.items ?? {})
-    .map((l) => Object.values(l?.model?.hashes ?? {}).filter((h) => typeof h === 'string'))
-    .filter((g) => g.length);
+/** The file-hash lists of the model refs (lib/models.js) in a document's shared state, wherever they are. */
+function modelGroups(doc) {
+  const out = [];
+  const walk = (v) => {
+    if (!v || typeof v !== 'object' || ArrayBuffer.isView(v) || v instanceof Date) return;
+    if (Array.isArray(v.files) && v.hashes && typeof v.hashes === 'object') {
+      const g = Object.values(v.hashes).map((h) => h?.val ?? h).filter((h) => typeof h === 'string' && HASH_RE.test(h));
+      if (g.length) out.push(g);
+    } else for (const x of Object.values(v)) walk(x);
+  };
+  walk(doc?.state);
+  return out;
+}
 
 // A *.meta.json's `model` (its content never changes under its hash).
 const metaNames = new Map();
@@ -79,7 +87,7 @@ async function metaNameOf(hash) {
   return metaNames.get(hash);
 }
 
-/** hash -> model name, for meta files and every file sharing a stack layer's model with one. */
+/** hash -> model name, for meta files and every file that belongs to one model with it. */
 function useModelNames(idx, groups) {
   const metas = Object.entries(idx).filter(([, e]) => e.complete && /\.meta\.json$/i.test(e.name ?? '')).map(([h]) => h);
   const [names, setNames] = useState(new Map());
@@ -348,7 +356,7 @@ function AssetRow({ hash, e, t, places, inHistory, sessions, model, onRemove, ru
     <li
       class={`net-asset${complete ? ' net-asset-draggable' : ''}`}
       draggable={complete}
-      title={complete ? 'Drag clip data onto the canvas, model files onto the layer stack, or any file onto your desktop to save it' : undefined}
+      title={complete ? 'Drag it onto the canvas, or onto your desktop to save it' : undefined}
       onPointerEnter={() => complete && prepareAssetDrag(hash)}
       onPointerDown={() => complete && prepareAssetDrag(hash)}
       onDragStart={(ev) => startAssetDrag(ev, hash)}

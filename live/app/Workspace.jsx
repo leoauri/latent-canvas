@@ -1,6 +1,6 @@
 // The user's workspace: what we live-program.
-import Timeline from './timeline/Timeline.jsx';
+import Canvas from './canvas/Canvas.jsx';
 
 export default function Workspace() {
-  return <Timeline />;
+  return <Canvas />;
 }

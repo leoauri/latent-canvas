@@ -24,6 +24,10 @@
 //               legacy methods (read/write/remove/list/status/discard/apply) act on it.
 //               Overlays persist in IndexedDB. A change from another peer arrives as an overlay
 //               too (createOverlay with files + their bases or base hashes).
+//   modules     which modules were added to the open session (saved with its layer) and what each brought:
+//               { id, name, version, files: { path: { before, after } }, … }, so its code can be told from the
+//               rest (ownedLines). Added code is ordinary session code otherwise. An overlay carries the
+//               records of modules staged in it (mergeInto) until it is committed.
 //   history     committed transactions with before/after sources, for revert().
 //
 // Promotion (apply/promote) is a per-file three-way merge of the overlay onto the current
@@ -39,6 +43,7 @@ import { createStore, get, set, del, entries, clear } from 'idb-keyval';
 import { collectErrors, record, reportError, errorText } from './errors.js';
 import { normalizePath } from './loader.js';
 import { merge3, hashSource, hasConflictMarkers, lineDiff } from './merge.js';
+import { ownedLines, pattern, replaceIn } from './ownership.js';
 
 const fileStore = createStore('redaw-files', 'files');
 const metaStore = createStore('redaw-meta', 'meta');
@@ -95,6 +100,7 @@ function historyEntry(e) {
   if (e.intent) entry.intent = e.intent;
   if (e.overlayId) entry.overlayId = e.overlayId;
   if (e.revertOf) entry.revertOf = e.revertOf;
+  if (e.modules) entry.modules = e.modules; // [[module id, its record before this (null: none)]]
   entry.label ||= deriveLabel(entry.files);
   Object.defineProperty(entry, 'changes', { get: () => entry.files, enumerable: false });
   Object.defineProperty(entry, 'time', { get: () => entry.at, enumerable: false });
@@ -112,6 +118,7 @@ export class VFS {
     this.base = new Map(); // path -> { source, mtime, diskMtime }
     this.layerId = null; // the open session's layer (null: none yet, nothing can be committed)
     this.layer = new Map(); // path -> { source: string|null, base: string|null } (base: the base source it was made from)
+    this.modules = new Map(); // id -> record: the modules added to the open session
     this.committed = new Map(); // path -> { source }: the base with the layer on top
     // id -> { id, label, origin, peer?, intent?, createdAt, updatedAt,
     //         files: Map path -> { source: string|null, base: string|null|undefined, baseHash?, conflicted? } }
@@ -131,6 +138,9 @@ export class VFS {
     this.hash = hashSource;
     this.merge3 = merge3;
     this.lineDiff = lineDiff;
+    this.ownedLines = ownedLines;
+    this.pattern = pattern;
+    this.replaceIn = replaceIn;
   }
 
   subscribe(fn) {
@@ -386,6 +396,7 @@ export class VFS {
     this.layerId = id;
     const rec = id ? await get(id, layerStore).catch(() => null) : null;
     this.layer = rec?.files instanceof Map ? rec.files : new Map();
+    this.modules = rec?.modules instanceof Map ? rec.modules : new Map();
     this.layerSavedAt = rec?.at ?? null; // when this layer was last saved (null: new)
     const hist = id ? rec?.history : await get('history', metaStore).catch(() => null);
     this.history = (hist || []).map(historyEntry);
@@ -393,7 +404,7 @@ export class VFS {
 
   _saveLayer() {
     if (!this.layerId) return Promise.resolve();
-    const rec = { files: new Map(this.layer), history: this.history.map((e) => ({ ...e })), at: Date.now() };
+    const rec = { files: new Map(this.layer), modules: new Map(this.modules), history: this.history.map((e) => ({ ...e })), at: Date.now() };
     return set(this.layerId, rec, layerStore).catch((e) => record('warn', [`live: saving the session layer failed: ${e.message}`], 'vfs'));
   }
 
@@ -589,10 +600,11 @@ export class VFS {
    * baseHash (see vfs.hash) the base is looked up among the committed files and the history; with
    * neither, the current committed file is the base.
    */
-  createOverlay({ id, label, origin = 'agent', peer, intent, files } = {}) {
+  createOverlay({ id, label, origin = 'agent', peer, intent, files, modules } = {}) {
     id = id ?? newId('ov-');
     if (this.overlayMap.has(id)) throw new Error(`overlay ${id} already exists`);
     const ov = this._ensureOverlay(id, { label: label ?? id, origin, peer, intent });
+    if (modules?.length) ov.modules = { add: modules, remove: [] };
     const list = Array.isArray(files)
       ? files
       : Object.entries(files || {}).map(([path, f]) => (typeof f === 'string' || f === null ? { path, source: f } : { path, ...f }));
@@ -611,12 +623,65 @@ export class VFS {
     return new Overlay(this, id);
   }
 
+  /**
+   * Merge file versions made from the base (an added or removed module's) into overlay `id`, on top of
+   * what it holds: files [{ path, source (null: delete), base }]. Overlaps get conflict markers in the
+   * overlay, to be edited out before it applies. `force`d files are written or deleted as given.
+   * modules: { add: [record], remove: [id] }, recorded when the overlay is committed.
+   * -> { changed: [paths], conflicts: [{ path, kind, marked }] } (marked: it has markers; otherwise nothing was written)
+   */
+  mergeInto(id, files, { label = 'module', modules } = {}) {
+    const ov = this._ov(id);
+    const changed = [], conflicts = [];
+    for (const { path: p, source, base, force } of files) {
+      const path = normalizePath(p);
+      const ours = this._read(id, path) ?? null;
+      const r = force ? (source === ours ? { same: true } : { change: source }) : this._mergeFile(path, { source, base }, label, ours, 'session');
+      if (r.same) continue;
+      if (r.conflict) {
+        const marked = hasConflictMarkers(r.conflict.merged);
+        conflicts.push({ path, kind: r.conflict.kind, marked });
+        if (!marked) continue;
+        this._write(id, path, r.conflict.merged);
+        ov.files.get(path).conflicted = true;
+      } else if (r.change == null) this._remove(id, path);
+      else this._write(id, path, r.change);
+      changed.push(path);
+    }
+    const now = ov.modules ?? { add: [], remove: [] };
+    const add = modules?.add ?? [], remove = modules?.remove ?? [];
+    ov.modules = {
+      add: [...now.add.filter((m) => !remove.includes(m.id) && !add.some((x) => x.id === m.id)), ...add],
+      remove: [...now.remove.filter((x) => !add.some((m) => m.id === x)), ...remove.filter((x) => this.modules.has(x))],
+    };
+    this._touch(ov);
+    return { changed, conflicts };
+  }
+
+  /** The modules as seen through overlay `id` (null: committed): Map id -> record. */
+  modulesIn(id = null) {
+    const out = new Map(this.modules);
+    const staged = id && this.overlayMap.get(id)?.modules;
+    for (const x of staged?.remove ?? []) out.delete(x);
+    for (const m of staged?.add ?? []) out.set(m.id, m);
+    return out;
+  }
+
+  /** Changes what the record of an added module says (not its code). */
+  async updateModule(id, patch) {
+    const m = this.modules.get(id);
+    if (!m) return;
+    this.modules.set(id, { ...m, ...patch });
+    await this._saveLayer();
+    this._changed();
+  }
+
   /** Remove an overlay entirely (the default one is only emptied). Ends its trial, if any, by discarding. */
   deleteOverlay(id) {
     return this._serial(async () => {
       this._ov(id);
       if (this.trialState?.overlayId === id) await this._discardTrial();
-      if (id === DEFAULT) this._ov(DEFAULT).files.clear();
+      if (id === DEFAULT) (this._ov(DEFAULT).files.clear(), delete this._ov(DEFAULT).modules);
       else this.overlayMap.delete(id);
       this._touch();
       return true;
@@ -742,6 +807,8 @@ export class VFS {
     const ov = this._ov(id);
     const list = paths?.length ? paths.map(normalizePath) : [...ov.files.keys()];
     for (const p of list) ov.files.delete(p);
+    // A staged module none of whose files are left is not being added (or removed) any more.
+    if (ov.modules) ov.modules = { add: ov.modules.add.filter((m) => Object.keys(m.files).some((p) => ov.files.has(p))), remove: ov.files.size ? ov.modules.remove : [] };
     this._touch(ov);
     return list;
   }
@@ -941,6 +1008,7 @@ export class VFS {
         this._dropNoop(ov, p);
       }
     }
+    delete ov.modules;
     this._touch(ov);
   }
 
@@ -956,11 +1024,12 @@ export class VFS {
     return this._serial(async () => {
       const ov = this._ov(id);
       if (this.trialState) return this.trialState.overlayId === id ? this._keep(opts) : this._busy();
-      if (!ov.files.size) return { ok: true, message: 'nothing to apply', changed: [] };
+      if (!ov.files.size && !ov.modules?.add.length && !ov.modules?.remove.length) return { ok: true, message: 'nothing to apply', changed: [] };
       const plan = this._plan(ov);
       if (plan.conflicts.length || plan.unresolved.length) return this._conflictResult(plan, ov, opts.markConflicts);
       const snapshot = new Map(ov.files);
       if (!plan.changes.size) {
+        if (this.layerId && ov.modules) (this._recordModules(ov.modules), await this._saveLayer()); // its code was here already
         this._settle(ov, snapshot);
         return { ok: true, message: 'nothing to apply (the overlay matches the committed files)', changed: [] };
       }
@@ -972,7 +1041,7 @@ export class VFS {
   }
 
   _commitOpts(ov, opts) {
-    return { ...opts, origin: opts.origin ?? ov.origin ?? 'agent', overlayId: ov.id, intent: opts.intent ?? ov.intent };
+    return { ...opts, origin: opts.origin ?? ov.origin ?? 'agent', overlayId: ov.id, intent: opts.intent ?? ov.intent, modules: ov.modules };
   }
 
 
@@ -1072,6 +1141,7 @@ export class VFS {
       for (const entry of [...entries].reverse()) for (const ch of entry.files) changes.set(ch.path, ch.before);
       const result = await this._transact(changes, { ...opts, origin: 'revert', record: false });
       if (result.ok) {
+        for (const entry of [...entries].reverse()) this._restoreModules(entry);
         this.history.splice(this.history.length - entries.length, entries.length);
         await this._saveHistory();
         result.reverted = entries.map((e) => ({ id: e.id, label: e.label }));
@@ -1101,7 +1171,12 @@ export class VFS {
       if (conflicts.length) return this._conflictResult({ conflicts, unresolved: [] }, null, false);
       if (!changes.size) return { ok: true, message: 'nothing to revert', changed: [] };
       const result = await this._transact(changes, { ...opts, origin: 'revert', label: opts.label ?? `revert: ${entry.label}`, revertOf: id });
-      if (result.ok) result.reverted = [{ id: entry.id, label: entry.label }];
+      if (result.ok) {
+        this._restoreModules(entry);
+        await this._saveLayer();
+        result.reverted = [{ id: entry.id, label: entry.label }];
+        this._changed();
+      }
       return result;
     });
   }
@@ -1230,7 +1305,19 @@ export class VFS {
     return { ok: s.errors.length === 0, phase: 'committed', errors: s.errors, warnings, rebuilt: s.stage.rebuilt, changed: s.changed, entry: entry?.id };
   }
 
-  async _commit(changes, { origin, label, intent, overlayId, revertOf, mtime, fromDisk, record: addHistory = true }) {
+  /** Notes modules added and removed; returns what that replaced, for undoing it (historyEntry `modules`). */
+  _recordModules({ add = [], remove = [] }) {
+    const before = [...new Set([...remove, ...add.map((m) => m.id)])].map((id) => [id, this.modules.get(id) ?? null]);
+    for (const id of remove) this.modules.delete(id);
+    for (const m of add) this.modules.set(m.id, m);
+    return before;
+  }
+
+  _restoreModules(entry) {
+    for (const [id, m] of entry.modules ?? []) m ? this.modules.set(id, m) : this.modules.delete(id);
+  }
+
+  async _commit(changes, { origin, label, intent, overlayId, revertOf, modules, fromDisk, record: addHistory = true }) {
     const warnings = [];
     const files = [];
     for (const [path, source] of changes) {
@@ -1248,9 +1335,10 @@ export class VFS {
       if ((source ?? null) === baseSrc && fileBase === baseSrc) this.layer.delete(path);
       else this.layer.set(path, { source: source ?? null, base: fileBase });
     }
+    const modulesBefore = modules ? this._recordModules(modules) : [];
     let entry = null;
     if (addHistory) {
-      entry = historyEntry({ id: newId(), label, intent, origin, overlayId, revertOf, files, at: Date.now() });
+      entry = historyEntry({ id: newId(), label, intent, origin, overlayId, revertOf, files, at: Date.now(), ...(modulesBefore.length && { modules: modulesBefore }) });
       this.history.push(entry);
       if (this.history.length > HISTORY_LIMIT) this.history.splice(0, this.history.length - HISTORY_LIMIT);
     }

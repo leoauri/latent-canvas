@@ -11,12 +11,12 @@
   --error: #c62828;
   --ok: #2e7d32;
   color-scheme: light dark;
-  /* Stacking order (z-index), low to high. Anything pinned to the timeline canvas (notes, markers, overlays,
+  /* Stacking order (z-index), low to high. Anything pinned to the canvas (notes, markers, overlays,
      the minimap) sits at --z-canvas, plus 0-9 to order such things among themselves, so the app's fixed UI
      stays on top of it. */
   --z-canvas: 5;
-  --z-hud: 20; /* the hint bar under the timeline, the pill row */
-  --z-panel: 25; /* controls docked on the timeline: the layer stack */
+  --z-hud: 20; /* the hint bar, the pill row */
+  --z-panel: 25; /* controls docked on the canvas */
   --z-window: 1000; /* floating windows, each one above the last focused */
   --z-preview: 9000; /* the frame around code on trial */
   --z-guide: 9500; /* onboarding arrows */

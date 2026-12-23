@@ -8,13 +8,13 @@
 //   npm run stress [-- --peers 6 …]    starts its own rig on port 5680 and stops it (--own-rig)
 //
 // or, on a rig that stays up for inspection afterwards:
-//   E2E_PORT=5680 node scripts/e2e.mjs up
+//   E2E_PORT=5680 REDAW_MODULE_DIRS=modules:test/fixtures/modules node scripts/e2e.mjs up
 //   E2E_PORT=5680 node e2e/stress.mjs [--peers 6] [--scale 1] [--phases warm,storm,…] [--soak 0]
 //
 // Phases (default: all but soak, in this order):
 //   warm       light random edits                       baseline lag and convergence
 //   storm      heavy random edits, hot entities          same-field conflicts, order merges, CPU
-//   race       remove vs edit of one entity, at once     resurrected/partial entities, orphan masks
+//   race       remove vs edit of one entity, at once     resurrected/partial entities, orphan tags
 //   partition  half the peers offline, both halves edit  big merges after healing
 //   churn      random reloads during edits               rejoin, re-sync, seeding races
 //   code       concurrent agent changes, follow-ups      publish/incorporate under contention
@@ -67,7 +67,24 @@ const log = (...a) => {
 };
 
 const AGENT = (await fs.readFile(path.join(ROOT, 'e2e/stress/agent.js'), 'utf8')).replace(/^\s*\/\/.*$/gm, '').trim().replace(/;\s*$/, '');
-const install = (tab) => evalIn(tab, `() => (${AGENT})(${JSON.stringify({ name: tab })})`);
+// What the peers edit comes from two fixture modules (test/fixtures/modules), added on each page by itself.
+const ADD_MODULES = `async () => {
+  const get = (p) => __redaw.runtime.loader.get(p), { vfs } = __redaw.runtime;
+  for (const end = Date.now() + 20000; get('net/session.js')?.status.value !== 'ready'; await new Promise((r) => setTimeout(r, 100))) if (Date.now() > end) throw new Error('no session');
+  await get('net/modules.js').refresh();
+  const wanted = ['shapes', 'drawings'].filter((id) => !vfs.modules.has(id));
+  if (!wanted.length) return true;
+  vfs.createOverlay({ id: 'stress-modules' });
+  for (const id of wanted) get('net/modules.js').stageAdd(id, 'stress-modules');
+  const r = await vfs.promote('stress-modules', { label: 'stress modules' });
+  if (!r.ok) throw new Error('adding the modules failed: ' + (r.message ?? JSON.stringify(r.errors)));
+  await vfs.deleteOverlay('stress-modules');
+  return true;
+}`;
+const install = async (tab) => {
+  await evalIn(tab, ADD_MODULES);
+  return evalIn(tab, `() => (${AGENT})(${JSON.stringify({ name: tab })})`);
+};
 const S = (tab, call) => evalIn(tab, `async () => { if (!window.__stress) throw new Error('agent not installed'); return await window.__stress.${call}; }`);
 
 // ---- convergence -------------------------------------------------------------------------------
@@ -244,24 +261,24 @@ async function run() {
   });
 
   await phase('storm', async () => {
-    await chaosAll(12, { 'clip.drag': 3 });
+    await chaosAll(12, { 'drawing.drag': 3 });
     await sleep(sec(60));
   });
 
   await phase('race', async () => {
     const rounds = [];
     for (let i = 0; i < 6; i++) {
-      // A fresh layer and clip everyone has, then one peer removes them while the others edit them.
-      const ids = await evalIn(tabs[0], `() => { const S = __redaw.runtime.loader.get('app/stack/stack.js'); const C = __redaw.runtime.loader.get('app/timeline/clips.js');
-        const l = S.insertLayer('operator'); const c = { id: crypto.randomUUID(), t: 1, y: 0, rate: 4, dim: 4, length: 4, data: new Float32Array(16), layer: S.stack.value.find((x) => x.type === 'latent').id }; C.addClip(c); return { layerId: l.id, clipId: c.id }; }`);
-      const ready = await waitAll(`(() => { const S = __redaw.runtime.loader.get('app/stack/stack.js'); const C = __redaw.runtime.loader.get('app/timeline/clips.js'); return !!S.stackLayerById(${JSON.stringify(ids.layerId)}) && C.clips.value.some((c) => c.id === ${JSON.stringify(ids.clipId)}); })()`, 15000);
+      // A fresh shape and drawing everyone has, then one peer removes them while the others edit them.
+      const get = `const S = __redaw.runtime.loader.get('modules/shapes/store.js'), D = __redaw.runtime.loader.get('modules/drawings/store.js');`;
+      const ids = await evalIn(tabs[0], `() => { ${get} return { shapeId: S.addShape().id, drawingId: D.addDrawing({ points: new Float32Array(16) }) }; }`);
+      const shapeId = JSON.stringify(ids.shapeId), drawingId = JSON.stringify(ids.drawingId);
+      const ready = await waitAll(`(() => { ${get} return !!S.shapeById(${shapeId}) && D.drawings.value.some((d) => d.id === ${drawingId}); })()`, 15000);
       const remover = tabs[i % PEERS];
       await all((t) => S(t, `race(${JSON.stringify({ ...ids, role: t === remover ? 'remove' : 'edit' })})`));
       await sleep(3000);
-      const after = await all((t) => evalIn(t, `() => { const S = __redaw.runtime.loader.get('app/stack/stack.js'); const C = __redaw.runtime.loader.get('app/timeline/clips.js'); const L = __redaw.runtime.loader.get('app/timeline/layers.js');
-        return { layer: S.stackLayerById(${JSON.stringify(ids.layerId)}) ?? null, clip: C.clips.value.find((c) => c.id === ${JSON.stringify(ids.clipId)})?.t ?? null, masks: L.layers.value.filter((m) => m.layerId === ${JSON.stringify(ids.layerId)}).length }; }`));
+      const after = await all((t) => evalIn(t, `() => { ${get} return { shape: S.shapeById(${shapeId}), drawing: D.drawings.value.some((d) => d.id === ${drawingId}), tags: S.tags.value.filter((x) => x.shape === ${shapeId}).length }; }`));
       rounds.push({ ready, remover, after: Object.fromEntries(tabs.map((t, k) => [t, after[k]])) });
-      log(`race ${i + 1}: remover ${remover}, layer kept by ${after.filter((a) => a.layer).length}/${PEERS} (fields: ${[...new Set(after.filter((a) => a.layer).map((a) => Object.keys(a.layer).sort().join('+')))].join(' | ') || '-'}), clip kept by ${after.filter((a) => a.clip != null).length}, orphan masks ${after.map((a) => a.masks).join(',')}`);
+      log(`race ${i + 1}: remover ${remover}, shape kept by ${after.filter((a) => a.shape).length}/${PEERS} (fields: ${[...new Set(after.filter((a) => a.shape).map((a) => Object.keys(a.shape).sort().join('+')))].join(' | ') || '-'}), drawing kept by ${after.filter((a) => a.drawing).length}, orphan tags ${after.map((a) => a.tags).join(',')}`);
     }
     return { rounds };
   });
@@ -399,7 +416,7 @@ async function writeReport() {
   await fs.writeFile(path.join(dir, 'stress-report.md'), md.join('\n') + '\n');
 }
 
-const rigCommand = async (cmd) => (await promisify(execFile)(process.execPath, [path.join(ROOT, 'scripts/e2e.mjs'), cmd], { cwd: ROOT, env: { ...process.env, E2E_PORT: String(PORT) } })).stdout;
+const rigCommand = async (cmd) => (await promisify(execFile)(process.execPath, [path.join(ROOT, 'scripts/e2e.mjs'), cmd], { cwd: ROOT, env: { ...process.env, E2E_PORT: String(PORT), REDAW_MODULE_DIRS: ['modules', 'test/fixtures/modules'].join(path.delimiter) } })).stdout;
 if (OWN_RIG) {
   // Ctrl-C: the rig is detached, so it has to be stopped explicitly.
   let stopping = false;

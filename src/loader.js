@@ -17,6 +17,8 @@ import { reportError, errorText } from './errors.js';
 
 const RESOLVE_EXTS = ['', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.json', '.css'];
 const CODE_RE = /\.(jsx?|tsx?|mjs)$/i;
+// Added modules load without anything importing them: main.jsx needs no edit for each.
+const MODULE_ENTRY_RE = /^modules\/[^/]+\/index\.(jsx?|tsx?)$/;
 const IDENT_RE = /^[A-Za-z_$][\w$]*$/;
 
 export function normalizePath(p) {
@@ -168,9 +170,10 @@ export class Loader {
       errors.push({ path, message: this.mapUrls(errorText(err)) });
     };
 
-    // 1. Walk everything reachable from the entry, the changed modules and the
-    //    currently loaded modules, compiling and resolving as we go.
-    const roots = new Set([this.entry, ...changed, ...prev.keys()].filter((p) => files.has(p)));
+    // 1. Walk everything reachable from the entry, the added modules' entries (modules/<id>/index.*),
+    //    the changed modules and the currently loaded modules, compiling and resolving as we go.
+    const moduleEntries = [...files.keys()].filter((p) => MODULE_ENTRY_RE.test(p)).sort();
+    const roots = new Set([this.entry, ...moduleEntries, ...changed, ...prev.keys()].filter((p) => files.has(p)));
     if (!files.has(this.entry)) errors.push({ path: this.entry, message: `entry module ${this.entry} is missing` });
     const visit = (path) => {
       if (graph.has(path) || failed.has(path)) return;

@@ -25,6 +25,8 @@ import * as db from '../lib/db.js';
 import * as changes from './changes.js';
 import * as bundles from './bundles.js';
 import * as session from './session.js';
+import { isOriginal } from './modules.js';
+import { outdated } from './base.js';
 import { complete, APIError } from '../chat/llm.js';
 
 const QUIET_MS = 30_000;
@@ -185,6 +187,7 @@ function unchecked() {
       }
       textMiss.set(c.id, sig);
     }
+    if (isOriginal(c)) continue; // a library module as it is: nothing for an agent to judge
     out.push(c);
   }
   // Wanted first, in the order they were asked for (auto-merge asks in its own order); the rest as listed.
@@ -219,8 +222,8 @@ export function retryNow() {
 
 function update() {
   const todo = unchecked();
-  if (!autoMergeOn.peek()) {
-    // Auto-merge off: the cheap checks above are all that runs; agent checks wait until it's on.
+  if (!autoMergeOn.peek() || outdated.peek()) {
+    // Auto-merge off (or not for this session): the cheap checks above are all that runs; agent checks wait until it's on.
     clearTimeout(timer);
     timer = 0;
     pendingKey = '';
@@ -282,6 +285,7 @@ const offEffect = effect(() => {
   session.currentDoc.value;
   session.status.value;
   autoMergeOn.value;
+  outdated.value;
   queueMicrotask(() => !stopped && update());
 });
 

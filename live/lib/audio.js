@@ -1,5 +1,5 @@
-// Shared AudioContext and live audio inputs (getUserMedia), one per audio-in stack layer.
-// Nothing is recorded here: an input exposes its source node for later analysis/encoding.
+// Shared AudioContext and live audio inputs (getUserMedia), by id.
+// Nothing is recorded here: an input exposes its source node; audioIO.js makes a stream of it.
 import { effect } from '@preact/signals';
 import { persist } from '@live/runtime';
 import { engineOn } from './engine.js';
@@ -20,7 +20,7 @@ import { engineOn } from './engine.js';
 
 // Context and open streams live in persisted signals so they survive module swaps.
 const ctxBox = persist('audio.ctx', null);
-/** @type {import('@preact/signals').Signal<Record<string, AudioInput>>} by stack layer id */
+/** @type {import('@preact/signals').Signal<Record<string, AudioInput>>} by input id */
 export const inputs = persist('audio.inputs', {});
 /** @type {import('@preact/signals').Signal<MediaDeviceInfo[]>} audio input devices; labels are empty until permission is granted */
 export const inputDevices = persist('audio.inputDevices', []);
@@ -55,12 +55,12 @@ const setInput = (id, v) => {
   inputs.value = next;
 };
 
-/** Opens a device (default if empty) for a layer; call from a user gesture so the context can start. */
-export async function openInput(layerId, deviceId) {
-  closeInput(layerId);
-  if (!engineOn.peek()) return void setInput(layerId, { status: 'error', deviceId, error: 'The engine is off' });
+/** Opens a device (default if empty) as input `id`; call from a user gesture so the context can start. */
+export async function openInput(id, deviceId) {
+  closeInput(id);
+  if (!engineOn.peek()) return void setInput(id, { status: 'error', deviceId, error: 'The engine is off' });
   const ctx = audioContext();
-  setInput(layerId, { status: 'opening', deviceId });
+  setInput(id, { status: 'opening', deviceId });
   try {
     ctx.resume(); // not awaited: without a user gesture it stays pending
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -72,7 +72,7 @@ export async function openInput(layerId, deviceId) {
         autoGainControl: false,
       },
     });
-    if (inputs.value[layerId]?.status !== 'opening') return void stream.getTracks().forEach((t) => t.stop());
+    if (inputs.value[id]?.status !== 'opening') return void stream.getTracks().forEach((t) => t.stop());
     const track = stream.getAudioTracks()[0];
     const settings = track.getSettings();
     const source = ctx.createMediaStreamSource(stream);
@@ -86,28 +86,28 @@ export async function openInput(layerId, deviceId) {
       return a;
     });
     track.addEventListener('ended', () => {
-      const cur = inputs.value[layerId];
-      if (cur?.stream === stream) setInput(layerId, { ...cur, status: 'ended' });
+      const cur = inputs.value[id];
+      if (cur?.stream === stream) setInput(id, { ...cur, status: 'ended' });
     });
-    setInput(layerId, { status: 'open', deviceId: settings.deviceId ?? deviceId, label: track.label, channels, sampleRate: ctx.sampleRate, latency: settings.latency || 0, stream, source, analysers });
+    setInput(id, { status: 'open', deviceId: settings.deviceId ?? deviceId, label: track.label, channels, sampleRate: ctx.sampleRate, latency: settings.latency || 0, stream, source, analysers });
     refreshDevices(); // labels become available after permission
   } catch (e) {
-    setInput(layerId, { status: 'error', deviceId, error: e?.name === 'NotAllowedError' ? 'Microphone permission denied' : String(e?.message || e) });
+    setInput(id, { status: 'error', deviceId, error: e?.name === 'NotAllowedError' ? 'Microphone permission denied' : String(e?.message || e) });
   }
 }
 
-export function closeInput(layerId) {
-  const cur = inputs.value[layerId];
+export function closeInput(id) {
+  const cur = inputs.value[id];
   if (!cur) return;
   cur.stream?.getTracks().forEach((t) => t.stop());
   cur.source?.disconnect();
-  setInput(layerId, null);
+  setInput(id, null);
 }
 
 /** Peak absolute sample per channel over the analyser window (0..1+). */
 const buf = new Float32Array(1024);
-export function peaks(layerId) {
-  const a = inputs.value[layerId]?.analysers;
+export function peaks(id) {
+  const a = inputs.value[id]?.analysers;
   if (!a) return [];
   return a.map((an) => {
     an.getFloatTimeDomainData(buf);
@@ -116,6 +116,16 @@ export function peaks(layerId) {
     return p;
   });
 }
+
+// Touch devices: play despite the silent switch, and start the context on a touch (iOS allows nothing else).
+if (navigator.audioSession) navigator.audioSession.type = 'playback';
+const unlock = () => {
+  try {
+    const ctx = audioContext();
+    if (ctx.state !== 'running') ctx.resume();
+  } catch {} // the engine is off
+};
+document.addEventListener('touchend', unlock, true);
 
 const onDeviceChange = () => refreshDevices();
 navigator.mediaDevices.addEventListener('devicechange', onDeviceChange);
@@ -132,5 +142,6 @@ const stopEngine = effect(() => {
 
 export function dispose() {
   stopEngine();
+  document.removeEventListener('touchend', unlock, true);
   navigator.mediaDevices.removeEventListener('devicechange', onDeviceChange);
 }

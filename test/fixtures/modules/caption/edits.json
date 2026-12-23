@@ -1,0 +1,9 @@
+[
+  {
+    "path": "app/Workspace.jsx",
+    "edits": [
+      { "old_str": "import Canvas from './canvas/Canvas.jsx';\n", "new_str": "import Canvas from './canvas/Canvas.jsx';\nimport Caption from '../modules/caption/Caption.jsx';\n" },
+      { "old_str": "  return <Canvas />;", "new_str": "  return (\n    <>\n      <Canvas />\n      <Caption />\n    </>\n  );" }
+    ]
+  }
+]

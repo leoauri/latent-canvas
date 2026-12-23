@@ -14,8 +14,8 @@ settings, stored in the browser (or none, for local servers like Ollama). The ch
 can also override the endpoint per browser, which bypasses the dev proxy. That is also
 how a static `npm run build` works.
 
-`npm test` runs the test suite in `test/`: unit tests, then a build and a browser test of the always-on
-peer. `npm test -- --fast` runs only the unit tests. `e2e/` is for agent-driven and exploratory testing in
+`npm test` runs the test suite in `test/`: unit tests, then a build and browser tests of modules and the
+always-on peer. `npm test -- --fast` runs only the unit tests. `e2e/` is for agent-driven and exploratory testing in
 the browser: scenarios for a test agent, and a stress test (`npm run stress`).
 
 ## Inspecting the page's IndexedDB
@@ -80,6 +80,7 @@ one commit. Rebases, cherry-picks and reverts keep their messages untouched.
 ```
 src/            bootstrap — the only code the agent cannot edit
   boot.js       starts everything; root error boundary + recovery panel (Ctrl+Alt+Z reverts)
+  ownership.js  which lines of a file an added module brought; replacing only inside or outside them
   loader.js     in-page ES module loader: sucrase (JSX/TS) → blob URLs, staged swaps, module graph
   vfs.js        virtual file system: base (IndexedDB ↔ disk) + per-session layers + overlays + history
   errors.js     error bus: console, window errors, rejections, render errors
@@ -89,16 +90,18 @@ vite/live-plugin.js   dev-only disk API (/__live/files), watcher → page, build
 vite/signal.js  dev-only y-webrtc-compatible signaling relay at ws /__live/signal
 live/           the live modules (entry: main.jsx)
   chat/         the chat UI + agent loop + tools + system prompt
-  app/          the workspace you build in
+  app/          the workspace you build in: a blank canvas (app/canvas/)
+  lib/          audio, streams, neural models (anira), storage
   net/          multiplayer: sessions, sync, blobs (see Multiplayer)
   ui/           shared UI: floating windows, scroll memory
+modules/        the module library: features to add to a session (modules/README.md)
 scripts/peers.mjs the always-on peer service and its commands (peerKeeper.mjs, peer.mjs)
 scripts/e2e.mjs end-to-end rig: dev server + headless tabs with separate profiles (e2e/README.md)
 ```
 
 ## Sessions and code
 
-A **session** (see Multiplayer) is shared *data*: tracks, masks, the layer stack, and the changes
+A **session** (see Multiplayer) is shared *data*: whatever its modules share, and the changes
 peers published. *Code* is never shared directly. What runs on your page is built from three levels:
 
 ```
@@ -122,6 +125,30 @@ what runs = base             live/ on disk (git): the instrument, the same for e
   layer and writes it to `live/` (step 6 below).
 - **Chats** belong to the page, not to a session. A chat that continues in another session is told
   that the code changed under it.
+
+## Modules
+
+The base is only an instrument to build on: code management, the agent, sessions, assets, a blank canvas, and
+the audio and model framework. Features on top of it are **modules**, kept in `modules/` and added to a
+session when wanted. `modules/README.md` describes the format and how to write one.
+
+- Adding a module merges its code into the open session's layer. From then on it is ordinary session code:
+  chats change it, `revert_applied` undoes it, and later changes to the library don't reach it. A record of
+  what the module brought stays with the layer (`vfs.modules`), so that its code can be told from the rest.
+- **You** add them in the Modules window. If one overlaps with the session's own code nothing is changed, and
+  **Resolve with agent** hands it to an agent. Once it runs, it is published to the session (unless the module
+  is only for your page).
+- **Agents** have `module_library`, `add_module`, `remove_module` and `replace_in_code` (which can be limited to
+  code inside or outside a module). The code doesn't pass through the conversation; they see what overlaps. They
+  share one with `propose_bundle`, which you approve.
+- **Peers** get a module as a published change that carries its code, so they don't need the same library. With
+  Auto-merge on, one that is exactly as their own library has it and applies cleanly is applied without a review
+  by an agent; anything else is reviewed like every change. A module changed before it was published is
+  labelled as modified.
+
+Before modules, the base had a timeline with clips, masks and a layer stack (git tag `pre-modules`). Sessions
+from then keep their data but open on the bare canvas, and nothing is auto-merged in them: their code was
+written for that base. New sessions are stamped with the generation of the base (`meta.base`, `live/net/base.js`).
 
 ## How a change happens
 
@@ -166,14 +193,19 @@ what runs = base             live/ on disk (git): the instrument, the same for e
 - Export `dispose()` to clean up timers and listeners when a module is replaced.
 - Importing a `.css` file injects it, and the style is swapped with the module.
 - Stacking order uses the z-index tiers in `live/main.css` (`--z-canvas`, `--z-hud`, `--z-panel`, `--z-window`, …).
-  Things pinned to the timeline canvas use `--z-canvas`, so the fixed UI (hint bar, pills, layer stack,
-  windows) stays on top of them.
+  Things pinned to the canvas use `--z-canvas`, so the fixed UI (hint bar, pills, docked panels, windows)
+  stays on top of them.
+- To add something to the canvas or the pill row, register it instead of editing the file that renders it:
+  `addCanvasItem` (`live/app/canvas/items.js`), `addPill` (`live/ui/pills.jsx`). `addBusyReason` (`live/lib/busy.js`)
+  keeps auto-merge from swapping code in while something runs. `live/lib/registry.js` makes more such points.
+- Audio and latent frames travel as streams: the contract is at the top of `live/lib/streams.js`.
+  `live/lib/models.js` runs models on them, `live/lib/audioIO.js` has the live inputs and the speakers. What is
+  connected to what is up to modules.
 - Floating windows (draggable, resizable, collapsible, persisted, scroll positions inside them included) are shared: register a kind with `registerWindowKind(kind, { render })` from `live/ui/FloatingWindow.jsx` at import time, export the returned function as (or call it from) `dispose()`, and open windows with `openWindow(kind, props)` from `live/ui/windows.js`. See the comment at the top of `windows.js`.
 - To point users at something new, use the guide library in `live/ui/guide/guide.js`
   (`showGuide`, `checkGuide`; the comment at its top describes steps and navigation). Mark
   view-only controls (tabs, disclosures) `data-inert` so a guide may click them to navigate.
 - State that everyone in a session should see goes through `shared(key, signal, opts)` from `live/net/shared.js` instead of `db.sync`; name user-level changes with `act(label, fn)` so they show up as one undoable action. See Multiplayer.
-- Every clip is on a latent recording layer (`clip.layer`) and plays only from it, into the layers in front of it. Code that creates clips names the layer: `addClip({ …, layer })` in `live/app/timeline/clips.js` takes a latent layer's id or `'selected'`, and throws otherwise. Deleting a latent layer deletes its clips (one undoable action). Clips that still end up without a layer (peers on older code, old documents) are adopted by the backmost latent layer.
 
 ## Multiplayer
 
@@ -190,8 +222,8 @@ connected, undo recent actions, switch between sessions or join one from a link.
   signaling server only relays connection setup between peers who know the room's topic (a hash of
   the secret), and that traffic is encrypted with a key derived from the secret. After that, data
   goes peer to peer.
-- **What's shared** is decided per signal by the code that owns it (`net/shared.js`): today masks and
-  the layer stack. Per-machine fields (an input device) stay local, and everything else (selection,
+- **What's shared** is decided per signal by the code that owns it (`net/shared.js`): in the base,
+  nothing: modules share their own. Per-machine fields (an input device) stay local, and everything else (selection,
   windows, chats, your code) is local unless a module shares it. Since everyone may run different
   code, writes are per entity and field, and fields that your code doesn't know about are kept.
   A module that starts sharing a new key just writes it; peers without that code ignore it.
@@ -206,7 +238,7 @@ connected, undo recent actions, switch between sessions or join one from a link.
   approval, your own (`net/bundles.js`) and your peers' (new ones listed; the ones you merged or
   dismissed in a folded section under them). There is no manual publishing. Your
   bundles remember on this machine whether you publish them. A published bundle lives in the
-  session document like tracks, so every peer has it, including peers who join later. **Unpublish**
+  session document, so every peer has it, including peers who join later. **Unpublish**
   removes it from the session; peers who applied it keep it. **Publish again** restores it under
   the same id.
 - **Onboarding guides** (`ui/guide/`): when an agent finishes a feature it attaches a small "this is
@@ -216,14 +248,14 @@ connected, undo recent actions, switch between sessions or join one from a link.
   the screen names it, with Revert and Apply. It turns violet while an agent is still working on
   its preview, so nobody edits underneath it. One preview runs at a time; others asked for
   meanwhile queue up (`net/trials.js`), are listed in the frame, and start in turn.
-- **Presence** (`net/presence.js`): others' cursors (interpolated) and selected clips
-  show on the timeline in their colour, with their name. It's never stored. Toggle it in the Session
+- **Presence** (`net/presence.js`): others' cursors (interpolated)
+  show on the canvas in their colour, with their name. It's never stored. Toggle it in the Session
   window or with Alt+P. Other modules share more with `presence.publish(key, signal)`.
 - **History** (`net/history.js`): every change you make is an action in your local history. Undo
   reverts an action wherever nobody has changed the value since. Restore sets one entity, one key or
   everything back to how it was after any action. Both write a new change; nobody's history is
   rewound.
-- **Files** (`net/blobs.js`): large data (models, clip vectors) is stored by content hash in the
+- **Files** (`net/blobs.js`): large data (models, audio, latents) is stored by content hash in the
   browser's private file system (OPFS) and fetched from peers that have it, in chunks that are
   verified and resumable.
 

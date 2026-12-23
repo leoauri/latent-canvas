@@ -1,4 +1,5 @@
 import { defineConfig, loadEnv } from 'vite';
+import path from 'node:path';
 import livePlugin from './vite/live-plugin.js';
 
 // Hands the proxy's key to a page on this machine, so the session window can put it in an invite link
@@ -53,7 +54,8 @@ export default defineConfig(({ mode }) => {
     worker: { format: 'es', rolldownOptions: { output: { codeSplitting: false } } },
     preview: { headers: isolation },
     // REDAW_LIVE_DIR: serve another copy of the live modules (the e2e runner uses a scratch copy).
-    plugins: [livePlugin({ dir: get('REDAW_LIVE_DIR') || 'live' }), shareKeyPlugin({ apiKey, baseURL })],
+    // REDAW_MODULE_DIRS: folders of the module library, separated as in PATH (the tests add theirs).
+    plugins: [livePlugin({ dir: get('REDAW_LIVE_DIR') || 'live', modules: (get('REDAW_MODULE_DIRS') || 'modules').split(path.delimiter) }), shareKeyPlugin({ apiKey, baseURL })],
     // The bootstrap itself is plain JS; JSX only appears in live modules (compiled in-page).
     define: {
       __REDAW_PROXY__: JSON.stringify(Boolean(apiKey)),

@@ -1,0 +1,1 @@
+{ "name": "Caption", "version": "0.2", "description": "Says how many shapes there are. A test fixture with a requirement and edits to a base file.", "requires": ["shapes"] }

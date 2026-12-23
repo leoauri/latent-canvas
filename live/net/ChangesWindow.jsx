@@ -21,6 +21,8 @@ import * as session from './session.js';
 import * as bundles from './bundles.js';
 import * as redundant from './redundant.js';
 import * as automerge from './automerge.js';
+import { moduleLabel } from './modules.js';
+import { outdated } from './base.js';
 import { showGuide, dismissGuide, activeGuide } from '../ui/guide/guide.js';
 import './net.css';
 
@@ -101,6 +103,13 @@ function ChangesBody() {
           <p class="net-hint">Session edits made meanwhile stay local until you keep it.</p>
           {trialMsg && <p class="net-error">{trialMsg}</p>}
         </section>
+      )}
+
+      {ready && outdated.value && (
+        <p class="net-warn">
+          This session is from before an update that took features out of the app (the timeline, layers, clips and masks). Its data is kept, but
+          its code was made for them, so nothing is merged automatically here.
+        </p>
       )}
 
       {ready && <CatchUp trial={trial} />}
@@ -316,6 +325,7 @@ function ChangeItem({ c, trial }) {
           </span>
         </div>
       )}
+      {c.module && <div class="net-bases"><span>{moduleLabel(c)}</span></div>}
       {c.intent && <p class="net-intent">{c.intent}</p>}
       <PartialNote c={c} />
       <AutoMergeNote c={c} />
@@ -483,7 +493,7 @@ function ReadyItem({ s, store, tools }) {
         <span class="net-tag net-state-ready">not published</span>
       </div>
       <div class="net-muted">
-        from the chat “{store.sessionTitle(s)}” · {n} file{n === 1 ? '' : 's'}
+        from the chat “{store.sessionTitle(s)}” · {[a.module && `module ${a.module}`, (n > 0 || !a.module) && `${n} file${n === 1 ? '' : 's'}`].filter(Boolean).join(' and edits to ')}
       </div>
       {a.intent && <p class="net-intent">{a.intent}</p>}
       <GuideBlock guide={a.guide} source={`chat:${s.id}`} live onShow={() => tools.showApprovalGuide(s)} />

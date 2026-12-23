@@ -20,6 +20,10 @@
 // Redundant changes (the base already has them, redundant.js) are never merged: a change waits for
 // its verdict, and the verdicts of what is staged with it, asking redundant.js to check them first.
 //
+// A change that is a module exactly as our own library has it, and that applies cleanly, needs no agent:
+// it is applied at the next pause. In a session made on an older base (base.js) nothing is auto-merged: its
+// code was written for features this base doesn't have.
+//
 // Base merges: when the base (live/ on disk) changes under this session's own version of files and
 // the two conflict (vfs.layerConflicts), the same queue merges the base in, before peers' changes:
 // an agent (scope "automerge:base") gets the files staged with conflict markers in overlay
@@ -33,6 +37,9 @@ import { vfs, vfsVersion, persist } from '@live/runtime';
 import * as changes from './changes.js';
 import * as session from './session.js';
 import * as redundant from './redundant.js';
+import * as modules from './modules.js';
+import { outdated } from './base.js';
+import { busyNow } from '../lib/busy.js';
 import { registerExtension } from '../chat/extensions.js';
 
 export const SCOPE = 'automerge';
@@ -137,15 +144,11 @@ const onInput = (e) => {
 const INPUT_EVENTS = ['pointerdown', 'pointerup', 'pointercancel', 'pointermove', 'keydown', 'wheel'];
 for (const t of INPUT_EVENTS) window.addEventListener(t, onInput, { capture: true, passive: true });
 
-// The transport's and recorder's state, by their persist keys (net/ doesn't import app/).
-const playing = persist('playhead.playing', false);
-const recordings = persist('recorder.recordings', {});
-
 /** Why it isn't a good moment to swap code in now, or null when the user has paused. */
 export function busyReason() {
   if (held) return 'you are dragging';
-  if (Object.keys(recordings.peek()).length) return 'recording';
-  if (playing.peek()) return 'playing';
+  const busy = busyNow(); // what modules say (lib/busy.js): recording, playing, …
+  if (busy) return busy;
   if (vfs.trial) return 'a preview is running';
   if (Date.now() - lastInput < IDLE_MS) return 'you are working';
   return null;
@@ -212,11 +215,29 @@ function lastText(s) {
   return null;
 }
 
+/** Whether `c`, and all it brings with it, are modules as our own library has them, and apply cleanly. */
+function asIs(c) {
+  const p = changes.plan(c.id);
+  return p.clean && p.order.every((id) => modules.isOriginal(changes.published.peek().find((x) => x.id === id) ?? {}));
+}
+
 async function run(c) {
   active.value = c.id;
   const doc = session.currentDoc.peek();
   setJob(c.id, { state: 'reviewing', doc, note: null });
   let state = 'failed', note = null;
+  if (asIs(c)) {
+    try {
+      setJob(c.id, { state: 'waiting' });
+      await waitForIdle(null, doc);
+      if (!autoMergeOn.peek()) return void settle(c, 'failed', 'switched off');
+      const r = asIs(c) ? await changes.apply(c.id) : { ok: false }; // our code may have changed while we waited
+      if (r.ok) return void settle(c, 'merged', 'the module as your library has it');
+    } catch (e) {
+      if (session.currentDoc.peek() !== doc) return void settle(c, 'failed', String(e?.message || e));
+    }
+    setJob(c.id, { state: 'reviewing' }); // it doesn't work here as it is: an agent makes it fit
+  }
   try {
     const [{ newSession, getSession }, { sendMessage }] = await Promise.all([import('../chat/store.js'), import('../chat/agent.js')]);
     const pv = await changes.preview(c.id); // stages it (and what it needs) in 'peer:<id>'
@@ -354,7 +375,7 @@ function nextStep(c) {
   if (p.missing.length) return void setJob(c.id, { state: 'held', note: `needs changes that aren't published: ${p.missing.join(', ')}` }), null;
   // Redundant or not? Ask for what isn't judged yet (it and what is staged with it), and wait.
   const byId = (id) => changes.published.peek().find((x) => x.id === id);
-  const unjudged = p.order.map(byId).filter((x) => x && !redundant.request(x));
+  const unjudged = p.order.map(byId).filter((x) => x && !modules.isOriginal(x) && !redundant.request(x));
   if (unjudged.length) {
     if (!awaitingVerdict.peek().includes(c.id)) awaitingVerdict.value = [...awaitingVerdict.peek(), c.id];
     return WAIT;
@@ -377,7 +398,7 @@ function nextStep(c) {
 // One at a time: when nothing runs, start on the oldest change not handled yet (or failed and due
 // again), and not redundant.
 const offRun = effect(() => {
-  if (!autoMergeOn.value || session.status.value !== 'ready' || active.value) return;
+  if (!autoMergeOn.value || session.status.value !== 'ready' || active.value || outdated.value) return;
   const all = jobs.value;
   clock.value; // look again when a failed job is due
   // The base merges first: peers' changes then merge onto the session as it will be.
@@ -389,11 +410,12 @@ const offRun = effect(() => {
   redundant.verdicts.value; // changes the base already has are left out (the Changes window folds them)
   const todo = changes.catchUpList.value.filter((c) => (!all[c.id] || canRetry(all[c.id])) && !redundant.isRedundant(c));
   if (!todo.length) return;
+  if (todo.some((c) => c.module) && !modules.library.value) return; // still reading the library
   queueMicrotask(() => {
     if (active.peek() || !autoMergeOn.peek()) return;
     const left = awaitingVerdict.peek().filter((id) => todo.some((c) => c.id === id));
     if (left.length !== awaitingVerdict.peek().length) awaitingVerdict.value = left;
-    for (const c of todo) redundant.request(c); // queue every verdict now, so they come back to back
+    for (const c of todo) if (!modules.isOriginal(c)) redundant.request(c); // queue every verdict now, so they come back to back
     for (const c of todo) {
       const step = nextStep(c);
       if (step === WAIT) return;

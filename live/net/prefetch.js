@@ -1,7 +1,7 @@
 // Fetches every file the open session's composition references as soon as it appears in the
 // document, rather than when something first uses it, so each peer holds the whole composition
 // (and can serve it to others) even if it never plays it. A reference is any blob id in the
-// document's state (clip data, model files, …); code changes and history are not scanned.
+// document's state (audio, model files, …); code changes and history are not scanned.
 import { effect } from '@preact/signals';
 import * as blobs from './blobs.js';
 import * as session from './session.js';

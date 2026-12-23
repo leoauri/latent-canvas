@@ -3,13 +3,15 @@
 //
 // In the document: code.changes[id] = Change
 //   { id, name, intent?, author, at, patch | files, deps: [change id] (declared by the publisher, plus follows),
-//     follows?: change id, supersedes?: change id }
+//     follows?: change id, supersedes?: change id, module?: { id, version, modified? } }
 //   patch (a bundle, as an agent wrote it): [{ path, edits: [{ old_str, new_str }] } | { path, create: text } | { path, delete: true }]
 //     Exact-text edits that carry what the composition needs, readable as a diff. Applied here by
 //     finding each old_str once in our file; edits that don't match need an agent to adapt them.
 //     Changes with a patch have no files, so older code (which requires files) ignores them.
 //   files (older whole-file changes): [{ path, source (null = deleted), baseHash, afterHash }]
 // follows: the earlier change this one refines (a follow-up request to an agent, say).
+// module: the change brings this module from the library (modules.js); its code is in the patch, as with any
+//   other bundle (modified: not as the library has it).
 // after: the published changes already in the publisher's code when they published (only the
 //   latest ones: what those had before is implied). It orders changes without trusting anyone's
 //   clock: a change happened after everything in its after-closure, and two changes neither of
@@ -75,7 +77,8 @@ const wellFormed = (c) =>
   (c.deps === undefined || (Array.isArray(c.deps) && c.deps.every((x) => typeof x === 'string'))) &&
   (c.follows === undefined || typeof c.follows === 'string') &&
   (c.after === undefined || (Array.isArray(c.after) && c.after.every((x) => typeof x === 'string'))) &&
-  (c.guide === undefined || typeof c.guide === 'string');
+  (c.guide === undefined || typeof c.guide === 'string') &&
+  (c.module === undefined || (/^[a-z0-9][a-z0-9-]*$/.test(c.module?.id) && typeof c.module.version === 'string' && Array.isArray(c.patch)));
 
 function wellFormedPatchFile(f) {
   if (!f || typeof f.path !== 'string' || !f.path) return false;
@@ -218,10 +221,11 @@ export function filesOfEntries(entryIds) {
  * Publishes a change to everyone in the session.
  *   from: { entries: [vfs history ids] } | { overlay: overlay id } | { files: [{ path, before, after }] }
  *   name: short meaningful name (required); intent: what it's for and how to use it
+ *   module: with a patch: { id, version, modified? } of the module it brings (see modules.js publish)
  *   deps: ids of published changes it needs (in addition to what hashes imply)
  * Returns the change.
  */
-export function publish({ name, intent, from, patch, deps = [], follows, supersedes, guide } = {}) {
+export function publish({ name, intent, from, patch, deps = [], follows, supersedes, guide, module } = {}) {
   const h = handle.value;
   if (!h) throw new Error('no open session');
   if (!name?.trim()) throw new Error('a change needs a name');
@@ -235,6 +239,7 @@ export function publish({ name, intent, from, patch, deps = [], follows, superse
       at: Date.now(),
       after: frontier(),
       patch: validatePatch(patch),
+      ...(module ? { module } : {}),
       deps: [...new Set([...deps, ...(follows ? [follows] : [])])],
       ...(follows ? { follows } : {}),
       ...(supersedes ? { supersedes } : {}),
@@ -478,8 +483,23 @@ export async function stage(id) {
   const files = {};
   for (const [path, source] of texts) files[path] = { source, ...bases.get(path) };
   const c = byId(id);
-  vfs.createOverlay({ id: ovId, label: c.name, intent: c.intent, origin: 'peer', peer: c.author, files });
+  vfs.createOverlay({ id: ovId, label: c.name, intent: c.intent, origin: 'peer', peer: c.author, files, modules: moduleRecords(p.order) });
   return ovId;
+}
+
+/** The vfs records of the modules these changes bring, so that their code is known as the modules' here too. */
+function moduleRecords(ids) {
+  return ids.map(byId).filter((c) => c.module).map((c) => {
+    const files = {};
+    for (const f of c.patch) {
+      const before = f.create != null ? null : vfs.readCommitted(f.path) ?? null;
+      const after = patchFile(before, f).text;
+      if (after !== before) files[f.path] = { before, after };
+    }
+    const own = `modules/${c.module.id}/`;
+    const requires = (c.deps ?? []).map((d) => byId(d)?.module?.id).filter(Boolean);
+    return { id: c.module.id, name: c.name, version: c.module.version, requires, files, edits: c.patch.filter((f) => !f.path.startsWith(own)), at: Date.now(), change: c.id };
+  });
 }
 
 /** Dry run of applying the change: { plan, conflicts, merged } */
@@ -551,7 +571,7 @@ async function stageCatchUp() {
   const { texts, bases } = walk(p.ids);
   const files = {};
   for (const [path, source] of texts) files[path] = { source, ...bases.get(path) };
-  vfs.createOverlay({ id: CATCH_UP, label: `catch up: ${p.ids.length} changes`, origin: 'peer', files });
+  vfs.createOverlay({ id: CATCH_UP, label: `catch up: ${p.ids.length} changes`, origin: 'peer', files, modules: moduleRecords(p.ids) });
   catchUpIds = p.ids;
   return p;
 }
@@ -584,6 +604,8 @@ export async function apply(id, opts = {}) {
 export function markApplied(id) {
   const p = byId(id) ? plan(id) : { order: [id] };
   const ids = [...new Set([id, ...p.order])];
+  // plan() leaves out what our code already has, which after a commit includes what came with the change.
+  for (const x of ids) for (const d of byId(x)?.deps ?? []) if (!ids.includes(d) && byId(d) && isApplied(byId(d))) ids.push(d);
   applied.value = new Set([...applied.value, ...ids]);
   saveApplied();
   // Everyone sees who has it.

@@ -1,5 +1,5 @@
 // Renders the active onboarding guide (see guide.js): per step a ring around the element, a curved
-// arrow and a label. Positions follow the elements every frame (windows move, the timeline pans).
+// arrow and a label. Positions follow the elements every frame (windows move, the canvas pans).
 import { useEffect, useState } from 'preact/hooks';
 import { activeGuide, dismissGuide, refind } from './guide.js';
 import './guide.css';

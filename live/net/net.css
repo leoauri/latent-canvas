@@ -23,8 +23,7 @@
 .net-dot.net-closed { background: var(--error); }
 .net-dot.net-idle { background: var(--muted); }
 /* The pill row spans the bottom edge, right-aligned, and scrolls sideways when the pills don't fit.
-   The left padding lets its first pills scroll out from behind the collapsed layer stack. Its empty part
-   lets clicks through to the canvas (on touch it takes swipes, so it can be scrolled). */
+   Its empty part lets clicks through to the canvas (on touch it takes swipes, so it can be scrolled). */
 .net-pills {
   position: fixed;
   left: 0;
@@ -35,7 +34,7 @@
   gap: 6px;
   align-items: center;
   overflow-x: auto;
-  padding: 8px 20px 8px 62px;
+  padding: 8px 20px;
   scrollbar-width: none;
   pointer-events: none;
 }
@@ -43,7 +42,7 @@
 .net-pills::before { content: ''; margin-left: auto; }
 .net-pills > * { flex: none; white-space: nowrap; pointer-events: auto; }
 @media (pointer: coarse) {
-  .net-pills { left: 58px; right: 8px; bottom: 20px; padding: 8px 12px; pointer-events: auto; touch-action: pan-x; -webkit-overflow-scrolling: touch; }
+  .net-pills { left: 8px; right: 8px; bottom: 20px; padding: 8px 12px; pointer-events: auto; touch-action: pan-x; -webkit-overflow-scrolling: touch; }
   .net-pills .net-pill { padding: 8px 12px; font-size: 13px; }
   .net-pills .net-pill:not(.net-pill-summon) { box-shadow: none; }
 }

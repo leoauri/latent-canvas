@@ -17,6 +17,9 @@ import { chat, save } from '../chat/store.js';
  *   alwaysOn?: 'pending' | 'added' | 'refused', alwaysOnWhy?: string }} Session (alwaysOn: see alwaysOn.js)
  */
 
+/** The generation of the base new sessions are stamped with (meta.base); see base.js for when to raise it. */
+export const BASE = 1;
+
 /** @type {import('@preact/signals').Signal<Session[]>} known sessions, most recently opened first */
 export const sessions = persist('net.sessions', []);
 /** Document URL of the open session. */
@@ -58,7 +61,7 @@ export function update(doc, patch) {
 export async function create({ name = 'Untitled session', signal: signalURL = room.defaultSignalURL(), seed = false } = {}) {
   // Containers exist from the start: maps two peers create concurrently don't merge (one wins, the
   // other's contents are lost), so nobody may have to create them later.
-  const h = repo.create({ meta: { name, created: Date.now(), seed }, state: {}, code: { changes: {}, incorporated: {} } });
+  const h = repo.create({ meta: { name, created: Date.now(), seed, base: BASE }, state: {}, code: { changes: {}, incorporated: {} } });
   const s = { doc: h.url, room: newRoomSecret(), signal: signalURL, name, created: Date.now(), lastOpened: Date.now() };
   if (alwaysOn.peek()?.auto) s.alwaysOn = 'pending';
   upsert(s);

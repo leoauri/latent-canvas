@@ -1,10 +1,11 @@
 // The test suite: everything with a pass/fail result.
 //
-//   npm test              unit tests (test/*.test.mjs), then the browser test (test/alwayson.mjs)
+//   npm test              unit tests (test/*.test.mjs), then a build and the browser tests (test/modules.mjs,
+//                         test/alwayson.mjs; they run at the same time, each on a rig of its own)
 //   npm test -- --fast    unit tests only: no build, no browser
 //
 // Stops at the first step that fails. Agent-driven scenarios and the stress test are in e2e/.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,10 +28,35 @@ function step(name, cmd, ...cmdArgs) {
   }
 }
 
+/** Runs scripts at the same time; each one's output is shown whole when it ends. */
+async function together(scripts) {
+  console.log(`\n=== in the browser: ${Object.keys(scripts).join(', ')}`);
+  const failed = [];
+  await Promise.all(
+    Object.entries(scripts).map(
+      ([name, script]) =>
+        new Promise((resolve) => {
+          const p = spawn(process.execPath, [script], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+          let out = '';
+          for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (out += d));
+          p.on('error', (e) => (out += e.message));
+          p.on('close', (code) => {
+            console.log(`\n--- ${name}\n${out.trimEnd()}`);
+            if (code !== 0) failed.push(name);
+            resolve();
+          });
+        }),
+    ),
+  );
+  if (!failed.length) return;
+  console.error(`\nFAILED: ${failed.join(', ')}`);
+  process.exit(1);
+}
+
 const unit = fs.readdirSync(path.join(ROOT, 'test')).filter((f) => f.endsWith('.test.mjs')).map((f) => `test/${f}`);
 step('unit tests', process.execPath, '--test', ...unit);
 if (!args.includes('--fast')) {
   step('build', 'npm', 'run', 'build');
-  step('always-on peer (browser)', process.execPath, 'test/alwayson.mjs');
+  await together({ modules: 'test/modules.mjs', 'always-on peer': 'test/alwayson.mjs' });
 }
 console.log('\nall passed');

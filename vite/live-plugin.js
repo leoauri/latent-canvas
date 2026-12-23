@@ -6,6 +6,7 @@
 //   POST   /__live/chat-log       body = { role, text, session?, chat? } -> appended to .redaw/chat.jsonl (read by the commit hook)
 //   PUT    /__live/chat-archive/<id>  body = a page-chat record -> .redaw/chats/<id>.json (full transcript, survives
 //                                    cleared browser storage; the page writes it on every save)
+//   GET    /__live/modules        -> { modules: [...] }  the module library (vite/modules.js)
 //   GET    /__live/db             -> the open page's IndexedDB databases and stores (read-only,
 //          /__live/db/<db>/<store>[?values]   keys, or all { key, value }   relayed to the page,
 //          /__live/db/<db>/<store>/<key>      one value (?jkey=<json> for    src/db-bridge.js;
@@ -17,16 +18,19 @@
 //   ws     /__live/signal          WebRTC signaling relay for multiplayer rooms (vite/signal.js),
 //                                  also under `vite preview`
 //
-// In a production build the same file list is inlined via `virtual:live-bundle`, so the
-// page also works as a static site (edits then only persist to IndexedDB).
+// In a production build the same file list is inlined via `virtual:live-bundle` (and the library via
+// `virtual:module-library`), so the page also works as a static site (edits then only persist to IndexedDB).
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { attachSignaling } from './signal.js';
+import { readLibrary } from './modules.js';
 
 const VIRTUAL_ID = 'virtual:live-bundle';
 const RESOLVED_ID = '\0' + VIRTUAL_ID;
+const LIBRARY_ID = 'virtual:module-library';
+const RESOLVED_LIBRARY_ID = '\0' + LIBRARY_ID;
 const TEXT_EXT = /\.(jsx?|tsx?|mjs|css|json|md|txt|html|svg)$/i;
 
 // Turn on the repo's commit hooks (.githooks, see scripts/commit_prompts.py) for anyone who runs
@@ -40,8 +44,10 @@ function enableCommitHooks(cwd) {
   } catch {} // not a git checkout
 }
 
-export default function livePlugin({ dir = 'live' } = {}) {
+/** dir: the live modules; modules: the folders of the module library (a later one wins for the same id). */
+export default function livePlugin({ dir = 'live', modules = ['modules'] } = {}) {
   let root;
+  let libraryDirs;
   let chatLogPath;
   let isBuild = false;
 
@@ -93,11 +99,16 @@ export default function livePlugin({ dir = 'live' } = {}) {
     name: 'redaw-live',
     configResolved(cfg) {
       root = path.resolve(cfg.root, dir);
+      libraryDirs = modules.map((d) => path.resolve(cfg.root, d));
       chatLogPath = path.resolve(cfg.root, '.redaw', 'chat.jsonl');
       isBuild = cfg.command === 'build';
     },
-    resolveId(id) { if (id === VIRTUAL_ID) return RESOLVED_ID; },
+    resolveId(id) {
+      if (id === VIRTUAL_ID) return RESOLVED_ID;
+      if (id === LIBRARY_ID) return RESOLVED_LIBRARY_ID;
+    },
     async load(id) {
+      if (id === RESOLVED_LIBRARY_ID) return `export default ${JSON.stringify(isBuild ? await readLibrary(libraryDirs) : null)};`;
       if (id !== RESOLVED_ID) return;
       // Dev: the client asks the server. Build: inline the current files.
       const files = isBuild ? await listFiles() : null;
@@ -122,6 +133,13 @@ export default function livePlugin({ dir = 'live' } = {}) {
         if (site && site !== 'same-origin' && site !== 'none') return send(403, { error: 'cross-site' }), false;
         return true;
       };
+
+      server.middlewares.use('/__live/modules', async (req, res) => {
+        const send = sender(res);
+        if (!guard(req, send)) return;
+        if (req.method !== 'GET') return send(405, { error: 'method not allowed' });
+        send(200, { modules: await readLibrary(libraryDirs) });
+      });
 
       server.middlewares.use('/__live/chat-log', async (req, res) => {
         const send = sender(res);
