@@ -32,5 +32,6 @@ step('unit tests', process.execPath, '--test', ...unit);
 if (!args.includes('--fast')) {
   step('build', 'npm', 'run', 'build');
   step('always-on peer (browser)', process.execPath, 'test/alwayson.mjs');
+  step('playhead drag (browser)', process.execPath, 'test/playhead.mjs');
 }
 console.log('\nall passed');
