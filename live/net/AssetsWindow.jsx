@@ -10,9 +10,9 @@ import * as session from './session.js';
 import * as history from './history.js';
 import { repo } from './docs.js';
 import { startAssetDrag, startFolderDrag, prepareAssetDrag, isAssetDrag, readDrop } from '../app/assetDrag.js';
+import { scanDoc, modelGroups, unusedBlobs } from './assetsScan.js';
 import './net.css';
 
-const HASH_RE = /^sha256-[0-9a-f]{64}$/;
 const closed = persist('assets.closedFolders', {}); // folder path -> true while its files are hidden
 const HISTORY_SCAN = 20; // newest history entries whose `before` state is scanned
 
@@ -32,48 +32,6 @@ const bytes = (n) => {
 const short = (h) => h.slice(7, 15);
 
 // ---- references --------------------------------------------------------------------------
-
-// Where a string sits in the document, readably: 'state' dropped, list items' ids dropped
-// ('notes.items.<id>.image' -> 'notes.image'), deep paths cut to their first and last key.
-function where(path) {
-  let segs = path[0] === 'state' ? path.slice(1) : path;
-  segs = segs.filter((s, i) => s !== 'items' && segs[i - 1] !== 'items');
-  if (segs[0] === 'code' && segs[1] === 'changes') return 'code.changes';
-  return segs.length > 2 ? `${segs[0]}.${segs.at(-1)}` : segs.join('.') || '(root)';
-}
-
-/** hash -> Set of places (see where()) for every blob id in a document. */
-function scanDoc(doc, out = new Map()) {
-  const walk = (v, path) => {
-    if (typeof v === 'string' || (v && typeof v === 'object' && typeof v.val === 'string' && !Array.isArray(v))) {
-      const s = typeof v === 'string' ? v : v.val;
-      if (s.length === 71 && HASH_RE.test(s)) {
-        if (!out.has(s)) out.set(s, new Set());
-        out.get(s).add(where(path));
-      }
-      return;
-    }
-    if (!v || typeof v !== 'object' || ArrayBuffer.isView(v) || v instanceof Date) return;
-    if (Array.isArray(v)) for (const x of v) walk(x, path);
-    else for (const k of Object.keys(v)) walk(v[k], [...path, k]);
-  };
-  walk(doc, []);
-  return out;
-}
-
-/** The file-hash lists of the model refs (lib/models.js) in a document's shared state, wherever they are. */
-function modelGroups(doc) {
-  const out = [];
-  const walk = (v) => {
-    if (!v || typeof v !== 'object' || ArrayBuffer.isView(v) || v instanceof Date) return;
-    if (Array.isArray(v.files) && v.hashes && typeof v.hashes === 'object') {
-      const g = Object.values(v.hashes).map((h) => h?.val ?? h).filter((h) => typeof h === 'string' && HASH_RE.test(h));
-      if (g.length) out.push(g);
-    } else for (const x of Object.values(v)) walk(x);
-  };
-  walk(doc?.state);
-  return out;
-}
 
 // A *.meta.json's `model` (its content never changes under its hash).
 const metaNames = new Map();
@@ -125,6 +83,10 @@ function scanAt(h, heads) {
 function useRefs() {
   const h = session.handle.value;
   const v = session.version.value;
+  // Whether the open session's document has actually been scanned. While session.open() is in
+  // progress, handle is null (and status is not 'ready'); used/recent are empty then, so unused
+  // must not be computed — otherwise every blob the loading session needs would be offered.
+  const openScanned = !!h && session.status.value === 'ready';
   const [used, groups] = useMemo(() => {
     try {
       return h ? [scanDoc(h.doc()), modelGroups(h.doc())] : [new Map(), []];
@@ -147,7 +109,7 @@ function useRefs() {
   }, [h, list]);
   const others = useOtherSessions();
   const allGroups = useMemo(() => [...groups, ...others.groups], [groups, others.groups]);
-  return { used, recent, others, allGroups };
+  return { used, recent, others, allGroups, scanned: openScanned };
 }
 
 // Other sessions' documents, loaded from local storage (not offered to peers: docs.js shares only
@@ -208,7 +170,7 @@ async function download(hash) {
 function AssetsBody() {
   const idx = blobs.index.value;
   const tr = blobs.transfers.value;
-  const { used, recent, others, allGroups } = useRefs();
+  const { used, recent, others, allGroups, scanned } = useRefs();
   const models = useModelNames(idx, allGroups);
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState('added');
@@ -254,8 +216,7 @@ function AssetsBody() {
   );
 
   const total = Object.values(idx).reduce((s, e) => s + (e.complete ? e.size : Math.min(e.size, e.have * blobs.CHUNK_SIZE)), 0);
-  const active = (t) => t && (t.state === 'fetching' || t.state === 'waiting');
-  const unused = others.done ? Object.keys(idx).filter((h) => !used.has(h) && !recent.set.has(h) && !others.byHash.has(h) && !active(tr[h])) : [];
+  const unused = unusedBlobs(idx, tr, used, recent, others, scanned);
 
   const run = async (label, fn) => {
     setBusy(label);
@@ -332,7 +293,7 @@ function AssetsBody() {
             class="net-remove-unused"
             disabled={!unused.length || !!busy}
             onClick={removeUnused}
-            title={others.done ? "Files no session in this browser references (nor the open session's recent history)" : 'Checking other sessions…'}
+            title={others.done && scanned ? "Files no session in this browser references (nor the open session's recent history)" : 'Checking other sessions…'}
           >
             Remove unused{unused.length ? ` (${unused.length})` : ''}
           </button>
