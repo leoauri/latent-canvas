@@ -301,7 +301,7 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
         avail = ins.length ? Math.max(0, avail - t.samples) : available(t.slot);
         const { start } = t.pending.shift(), missed = st === anira_status.ANIRA_MISSED;
         if (output === 0) voice.units++, missed && voice.missed++;
-        onOutput(read(t), { missed, start, output });
+        onOutput.push(read(t), { missed, start, output });
       }
     }
 
@@ -370,10 +370,14 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
       voice.told = false;
       voice.unitsBefore = voice.units;
       was = reads.map((t) => (m._anira_handler_get_static_output(native, t.slot, outT + t.slot * T), read(t)));
-      onOutput = fn;
+      onOutput = typeof fn === 'function' ? { push: fn, flush: () => {} } : fn;
       onValues = valuesFn;
     };
-    voice.end = () => ((onOutput = null), (voice.offline = false));
+    voice.end = () => {
+      if (onOutput) onOutput.flush?.();
+      onOutput = null;
+      voice.offline = false;
+    };
     voice.free = () => m._free(base);
     return voice;
   }
@@ -402,18 +406,7 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
   function audioIn(t, unitLen, pushUnit, snap) {
     const rate = sampleRate * (t.samples / unitLen), ratio = unitLen / t.samples; // context frames per model sample
     let rs = null, s0 = 0, expect = 0, skip = 0, unit = null, n = 0, outCount = 0;
-    return (data, start) => {
-      let chans = Array.isArray(data) ? data : [data];
-      if (chans.length !== t.channels) chans = t.channels === 1 ? [mixOf(chans)] : Array(t.channels).fill(mixOf(chans));
-      if (!rs || Math.abs(start - expect) > 1) {
-        s0 = snap(start);
-        rs = chans.map(() => (Math.abs(ratio - 1) < 1e-9 ? { push: (x) => x } : createResampler(sampleRate, rate)));
-        (skip = Math.round(s0 - start)), (unit = new Float32Array(t.channels * t.samples)), (n = 0), (outCount = 0), (expect = start);
-      }
-      expect += chans[0].length;
-      const drop = Math.min(skip, chans[0].length);
-      skip -= drop;
-      const x = chans.map((c, i) => rs[i].push(drop ? c.subarray(drop) : c));
+    const accumulate = (x) => {
       for (let i = 0; i < x[0].length; ) {
         const k = Math.min(t.samples - n, x[0].length - i);
         x.forEach((c, j) => unit.set(c.subarray(i, i + k), j * t.samples + n));
@@ -425,37 +418,79 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
         }
       }
     };
+    return {
+      push(data, start) {
+        let chans = Array.isArray(data) ? data : [data];
+        if (chans.length !== t.channels) chans = t.channels === 1 ? [mixOf(chans)] : Array(t.channels).fill(mixOf(chans));
+        if (!rs || Math.abs(start - expect) > 1) {
+          s0 = snap(start);
+          rs = chans.map(() => (Math.abs(ratio - 1) < 1e-9 ? { push: (x) => x, flush: () => new Float32Array(0) } : createResampler(sampleRate, rate)));
+          (skip = Math.round(s0 - start)), (unit = new Float32Array(t.channels * t.samples)), (n = 0), (outCount = 0), (expect = start);
+        }
+        expect += chans[0].length;
+        const drop = Math.min(skip, chans[0].length);
+        skip -= drop;
+        const x = chans.map((c, i) => rs[i].push(drop ? c.subarray(drop) : c));
+        accumulate(x);
+      },
+      /** Drains the resampler tail and pushes the final zero-padded partial unit. */
+      flush() {
+        if (!rs) return;
+        accumulate(rs.map((r) => r.flush()));
+        if (n > 0) pushUnit(unit, Math.round(s0 + outCount * ratio));
+        (n = 0), (rs = null);
+      },
+    };
   }
 
   /** Model-rate audio units out -> context-rate chunks, each with its context start frame, and `channels` if there are several. */
   function audioOut(t, unitLen, onOut) {
     const rate = sampleRate * (t.samples / unitLen), same = Math.abs(rate - sampleRate) < 1e-6;
     let rs = null, s0 = 0, expect = null, count = 0;
-    return (data, info) => {
-      let y = Array.from({ length: t.channels }, (_, c) => data.subarray(c * t.samples, (c + 1) * t.samples));
-      if (!same) {
-        if (expect === null || Math.abs(info.start - expect) > 1) (rs = y.map(() => createResampler(rate, sampleRate))), (s0 = Math.round(info.start)), (count = 0);
-        expect = info.start + unitLen;
-        y = y.map((c, i) => rs[i].push(c));
-        if (!y[0].length) return;
-        info = { ...info, start: s0 + count };
-        count += y[0].length;
-      }
-      onOut(mixOf(y), y.length > 1 ? { ...info, channels: y } : info);
+    return {
+      push(data, info) {
+        let y = Array.from({ length: t.channels }, (_, c) => data.subarray(c * t.samples, (c + 1) * t.samples));
+        if (!same) {
+          if (expect === null || Math.abs(info.start - expect) > 1) (rs = y.map(() => createResampler(rate, sampleRate))), (s0 = Math.round(info.start)), (count = 0);
+          expect = info.start + unitLen;
+          y = y.map((c, i) => rs[i].push(c));
+          if (!y[0].length) return;
+          info = { ...info, start: s0 + count };
+          count += y[0].length;
+        }
+        onOut(mixOf(y), y.length > 1 ? { ...info, channels: y } : info);
+      },
+      /** Drains the resampler tail so the stream ends at the same length a zero-padded flush gives. */
+      flush() {
+        if (!rs) return;
+        const y = rs.map((r) => r.flush());
+        if (y[0].length) {
+          const info = { missed: false, start: s0 + count };
+          onOut(mixOf(y), y.length > 1 ? { ...info, channels: y } : info);
+          count += y[0].length;
+        }
+        (rs = null);
+      },
     };
   }
 
   /** Units of latents out -> frames, each with its own start (mostly one per unit). */
   function latentOut(t, unitLen, onOut) {
-    if (t.samples === 1) return onOut;
-    return (data, info) => {
-      for (let i = 0; i < t.samples; i++) onOut(Float32Array.from({ length: t.dim }, (_, c) => data[c * t.samples + i]), { ...info, start: info.start + (i * unitLen) / t.samples });
+    if (t.samples === 1) return { push: onOut, flush: () => {} };
+    return {
+      push(data, info) {
+        for (let i = 0; i < t.samples; i++) onOut(Float32Array.from({ length: t.dim }, (_, c) => data[c * t.samples + i]), { ...info, start: info.start + (i * unitLen) / t.samples });
+      },
+      flush: () => {},
     };
   }
   /** What a raw voice's outputs go through on their way out. */
   const outlet = (unitLen, onOut) => {
     const to = outputs.map((t) => (t.kind === 'audio' ? audioOut : latentOut)(t, unitLen, onOut));
-    return (data, info) => to[info.output](data, info);
+    return {
+      push: (data, info) => to[info.output].push(data, info),
+      flush: () => to.forEach((o) => o.flush()),
+    };
   };
 
   /**
@@ -539,11 +574,11 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
       };
       const feeds = inputs.map((t, i) => {
         const unit = several ? (data, start) => several.add(i, Math.round((start - origin) / len), data, start) : (data, start) => v.push([data], start);
-        return t.kind === 'audio' ? audioIn(t, len, unit, snap) : unit;
+        return t.kind === 'audio' ? audioIn(t, len, unit, snap) : { push: unit, flush: () => {} };
       });
       return {
-        push: (data, start) => feeds[0](data, start),
-        pushTo: (i, data, start) => feeds[i](data, start),
+        push: (data, start) => feeds[0].push(data, start),
+        pushTo: (i, data, start) => feeds[i].push(data, start),
         snap,
         absent: (i, is) => several && several.absent(i, is),
         tick: (start) => v.tick(start),
@@ -579,8 +614,11 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
           if (t.optional) return null;
           throw new Error(`no data for ${t.name}`);
         }
-        if (t.kind === 'audio') audioIn(t, len, (u) => units.push(u), (s) => s)(x, 0);
-        else {
+        if (t.kind === 'audio') {
+          const a = audioIn(t, len, (u) => units.push(u), (s) => s);
+          a.push(x, 0);
+          a.flush();
+        } else {
           const f = framesOf(t), w = t.dim;
           for (let k = 0; (k + 1) * f * w <= x.length; k++) {
             const u = x.subarray(k * f * w, (k + 1) * f * w);

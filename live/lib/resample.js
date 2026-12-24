@@ -50,5 +50,9 @@ export function createResampler(inRate, outRate) {
       if (keep > base) (buf = buf.slice(keep - base)), (base = keep);
       return Float32Array.from(out);
     },
+    /** Ends the stream: zero-pads `half` samples (symmetric to the start) and emits the tail. */
+    flush() {
+      return this.push(new Float32Array(half));
+    },
   };
 }
