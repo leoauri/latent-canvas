@@ -512,7 +512,7 @@ function writeInto(b, s, v) {
     const prev = b.seen ?? {};
     for (const k in enc) if (!same(enc[k], s[k]) && !same(enc[k], prev[k])) s[k] = toDoc(enc[k]);
     for (const k in prev) if (!(k in enc) && k in s) delete s[k];
-    b.seen = plain(s);
+    b.seen = readDoc(b, { state: { [b.key]: s } });
     return;
   }
   const all = (v ?? []).filter((e) => e && e.id != null);

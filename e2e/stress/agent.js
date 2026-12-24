@@ -377,6 +377,7 @@
         d.state['timeline.clips'].order.push(id);
       },
       'masked-string': (d) => (d.state['timeline.masked'] = 'nope'),
+      'masked-bad-entry': (d) => { d.state['timeline.masked'] ??= {}; d.state['timeline.masked'].poison = false; },
       'state-key-array': (d) => (d.state['stack.layers'] = []),
       'huge-string': (d) => {
         const id = first(d, 'stack.layers');
