@@ -3,10 +3,10 @@
 import { persist } from '@live/runtime';
 import * as db from '../../lib/db.js';
 import { effect } from '@preact/signals';
-import { clearMask, layers as maskList, masked } from '../timeline/layers.js';
+import { clearMask, layers as maskList, masked, operatesAt } from '../timeline/layers.js';
 import { shared, act } from '../../net/shared.js';
 import { handle } from '../../net/session.js';
-import { clips, removeClips, setLayerResolver } from '../timeline/clips.js';
+import { clips, removeClips, setLayerResolver, CLIP_HEIGHT } from '../timeline/clips.js';
 
 /**
  * @typedef {'audio-in' | 'latent' | 'operator' | 'audio-out'} StackLayerType
@@ -90,14 +90,32 @@ function orphanSweeper() {
   return () => (off(), clearTimeout(timer));
 }
 
+/**
+ * The latent layer each stray clip is adopted onto: the backmost one in the document whose masks
+ * cover its centre line (c.t, c.y + CLIP_HEIGHT / 2), or `fallback` if none covers it (all masked
+ * away). `covers` is `operatesAt(layerId, t, y)` from timeline/layers.js in live use, passed in so
+ * this stays a pure function of its arguments. Returns `{ assign: Map<clipId, layerId>,
+ * needsFallback }`: whether any clip needs `fallback` (so the caller adds that unmasked layer).
+ */
+export function adoptOwners(list, strays, items, fallback, covers) {
+  const assign = new Map();
+  let needsFallback = false;
+  for (const c of strays) {
+    const owner = list.find((l) => l.type === 'latent' && items[l.id] && covers(l.id, c.t, c.y + CLIP_HEIGHT / 2));
+    if (owner) assign.set(c.id, owner.id);
+    else { needsFallback = true; assign.set(c.id, fallback); }
+  }
+  return { assign, needsFallback };
+}
+
 // Every clip is on a latent recording layer (clip.layer). A clip without one (made by a peer on
-// older code) or whose layer is gone from the document is adopted by the backmost latent layer;
-// with none, one is added at the back, under an id derived from the session, so peers doing this
-// at once add the same layer. Every peer applies the same rule to the same document, so concurrent
-// adoptions agree, and a clip once adopted stays put. A peer's new layer and its clips can arrive in
-// either order, so a sweep runs only once the document has settled: its heads unchanged over a
-// whole pause after the last change. The adoption is one quiet history entry (origin 'seed', which
-// undo skips).
+// older code) or whose layer is gone from the document is adopted by the backmost latent layer
+// whose masks cover it; a clip no latent layer covers (all are masked away from it) lands on a
+// fresh unmasked one. Its id is derived from the session, so peers doing this at once add the same
+// layer. Every peer applies the same rule to the same document, so concurrent adoptions agree, and
+// a clip once adopted stays put. A peer's new layer and its clips can arrive in either order, so a
+// sweep runs only once the document has settled: its heads unchanged over a whole pause after the
+// last change. The adoption is one quiet history entry (origin 'seed', which undo skips).
 function clipAdopter() {
   const SETTLE_MS = 1500; // (called while the module is evaluated: no module-level constants yet)
   let timer = 0, heads = null;
@@ -113,12 +131,17 @@ function clipAdopter() {
     act(
       'adopt clips without a layer',
       () => {
-        let owner = stack.peek().find((l) => l.type === 'latent' && items[l.id]);
-        if (!owner) {
-          owner = { id: `latent-${h.documentId ?? h.url}`, type: 'latent', name: LAYER_TYPES.latent.label, hue: LAYER_TYPES.latent.hue };
-          if (!stack.peek().some((l) => l.id === owner.id)) stack.value = [owner, ...stack.peek()];
-        }
-        clips.value = clips.peek().map((c) => (stray.has(c.id) ? { ...c, layer: owner.id } : c));
+        // A clip plays from a latent layer only inside that layer's masks (playsClip), so adopt each
+        // stray onto the backmost latent layer whose masks cover its centre line. A clip no latent
+        // layer covers (all are masked away from it) lands on a fresh unmasked layer — whose id is
+        // derived from the session, so peers doing this at once add the same one — which plays it.
+        const list = stack.peek();
+        const fallback = `latent-${h.documentId ?? h.url}`;
+        const strays = clips.peek().filter((c) => stray.has(c.id));
+        const { assign, needsFallback } = adoptOwners(list, strays, items, fallback, operatesAt);
+        if (needsFallback && !list.some((l) => l.id === fallback))
+          stack.value = [{ id: fallback, type: 'latent', name: LAYER_TYPES.latent.label, hue: LAYER_TYPES.latent.hue }, ...list];
+        clips.value = clips.peek().map((c) => (assign.has(c.id) ? { ...c, layer: assign.get(c.id) } : c));
       },
       { origin: 'seed' },
     );
@@ -141,7 +164,7 @@ export function dispose() {
 export const stackLayerById = (id) => stack.value.find((l) => l.id === id);
 /** The active layer, falling back to the front layer. */
 export const activeLayer = () => stackLayerById(activeLayerId.value) ?? stack.value.at(-1) ?? null;
-/** The backmost latent recording layer (the input end), which takes clips that have no layer. */
+/** The backmost latent recording layer (the input end); null if there is none. */
 export const backmostLatent = () => stack.value.find((l) => l.type === 'latent') ?? null;
 /**
  * The latent layer a clip dropped on the canvas goes on: the selected one if latent, else the
