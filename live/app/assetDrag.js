@@ -83,7 +83,7 @@ export async function clipMetaFor(hash) {
     if (typeof h.view === 'function')
       for (const e of [...history.entries.value].reverse()) {
         try {
-          const hit = find(h.view(e.before).doc());
+          const hit = find(h.view(e.after).doc()) ?? find(h.view(e.before).doc());
           if (hit) return hit;
         } catch {}
       }
