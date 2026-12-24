@@ -451,7 +451,7 @@ export default function TimelineCanvas() {
       }
     };
     const dropAudioFiles = async (audio, at, v) => {
-      const lane = LANE / v.ys, lanes = Math.max(1, recordersFor().length);
+      const lane = LANE, lanes = Math.max(1, recordersFor().length);
       const sr = audioContext().sampleRate;
       const drops = audio.map((file, i) => {
         const y = at.y + i * lanes * lane, top = y - CLIP_HEIGHT / 2 / v.ys;
