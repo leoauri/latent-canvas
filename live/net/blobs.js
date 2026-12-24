@@ -505,7 +505,7 @@ function onWant(from, h) {
     if (!wanters.has(hash)) wanters.set(hash, new Set());
     wanters.get(hash).add(from);
     const e = store.get(hash);
-    if (e?.have) sendHave(from, e);
+    if (e) sendHave(from, e);
   }
 }
 
