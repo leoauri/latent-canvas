@@ -29,7 +29,7 @@
 // BASE_SETTLE_MS (an editor or agent writing several files), and its apply is refused when the base
 // moved again meanwhile (it would mark the newer base change merged without having seen it).
 import { effect, computed, signal } from '@preact/signals';
-import { vfs, vfsVersion, persist } from '@live/runtime';
+import { vfs, vfsVersion, persist, loader } from '@live/runtime';
 import * as changes from './changes.js';
 import * as session from './session.js';
 import * as redundant from './redundant.js';
@@ -350,6 +350,11 @@ const WAIT = Symbol('wait'); // the queue stops here until a redundancy verdict 
 function nextStep(c) {
   const all = jobs.peek();
   if (all[c.id] && !isDue(all[c.id])) return null;
+  // A change whose overlay is being adapted by hand (or by a leftover session) is left for that
+  // agent: staging it would wipe its buffered edits. Retried when the VFS changes (the agent
+  // commits) or another signal fires.
+  const sessionOfOverlay = loader.get('chat/store.js')?.sessionOfOverlay;
+  if (sessionOfOverlay?.(`peer:${c.id}`)) return null;
   const p = changes.plan(c.id);
   if (p.missing.length) return void setJob(c.id, { state: 'held', note: `needs changes that aren't published: ${p.missing.join(', ')}` }), null;
   // Redundant or not? Ask for what isn't judged yet (it and what is staged with it), and wait.

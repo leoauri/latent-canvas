@@ -467,13 +467,19 @@ function walk(order) {
  * Puts change `id` (and what it needs) into its overlay 'peer:<id>', replacing what was there.
  * Whole files go in with their published base hashes, so promotion merges them onto our code (and
  * reports conflicts where it can't); patched files go in as our file with the edits that matched.
- * Returns the overlay id.
+ * Throws if an agent is already working in that overlay (a chat session bound to it): staging would
+ * wipe its buffered edits, and a later apply would commit the pristine, unadapted change. Returns
+ * the overlay id.
  */
 export async function stage(id) {
   const p = plan(id);
   if (p.missing.length) throw new Error(`change needs unpublished changes: ${p.missing.join(', ')}`);
   const ovId = overlayId(id);
-  if (vfs.overlay(ovId)) await vfs.deleteOverlay(ovId);
+  if (vfs.overlay(ovId)) {
+    const { sessionOfOverlay } = await import('../chat/store.js');
+    if (sessionOfOverlay(ovId)) throw new Error(`“${byId(id)?.name ?? id}” is being adapted by an agent; wait for it to finish or stop it first.`);
+    await vfs.deleteOverlay(ovId);
+  }
   const { texts, bases } = walk(p.order);
   const files = {};
   for (const [path, source] of texts) files[path] = { source, ...bases.get(path) };
