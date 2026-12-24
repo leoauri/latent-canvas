@@ -333,8 +333,9 @@ function holdResample(hop, fn) {
 /**
  * A model operator's input: one model voice per voice that reaches it (each stream decoded or
  * encoded on its own handler, in parallel). A voice ends on its `end` once its last units are out
- * of the model (or when it has sent nothing for VOICE_IDLE_MS), and the end goes on after them.
- * `prepare(msg)` turns a message into units for the voice's push, or reports and returns null.
+ * of the model, and the end goes on after them. A voice whose feed cannot announce an end (audio
+ * input) is also ended after VOICE_IDLE_MS idle. `prepare(msg)` turns a message into units for the
+ * voice's push, or reports and returns null.
  */
 function modelVoices(l, model, prepare) {
   const sr = audioContext().sampleRate;
@@ -350,7 +351,9 @@ function modelVoices(l, model, prepare) {
   const drained = (v) => !v.feed.busy?.() && !v.voice.inFlight?.();
   const settle = setInterval(() => {
     const now = performance.now();
-    for (const [key, v] of voices) if (drained(v) && (v.ending || now - v.last > VOICE_IDLE_MS)) close(key, v);
+    // A voice whose producer can announce an end (clips, models) is closed only on that end, never
+    // on idle: a frame that arrives late is only late. The idle reap is for feeds that never end.
+    for (const [key, v] of voices) if (drained(v) && (v.ending || (v.feed.announcesEnd === false && now - v.last > VOICE_IDLE_MS))) close(key, v);
   }, 10);
   return {
     handler(msg) {
@@ -480,7 +483,10 @@ function consumerOf(l, src, kind) {
     const want = model.input.kind;
     if (kind !== want) return { handler: (msg) => emit(l.id, msg) }; // not for it: passes through unchanged (see producedKind)
     // The model's voice re-blocks (and resamples) audio itself.
-    if (want === 'audio') return modelVoices(l, model, (push) => (msg) => push(msg.data, msg.start));
+    // Audio input has no `end` to announce (an audio-in layer never sends one), so its voice is the
+    // only one idle-reaped. A model that outputs audio reaching this model does send ends, but the
+    // idle reap is only a fallback for that case (the end arrives first).
+    if (want === 'audio') return modelVoices(l, model, (push) => Object.assign((msg) => push(msg.data, msg.start), { announcesEnd: false }));
     const dim = runtimes.value[src.id]?.model?.output.channels;
     if (dim !== undefined && dim !== model.input.dim) return { error: `the model takes ${model.input.dim}-d latents, ${src.name} makes ${dim}-d` };
     // From clips the width is per clip: frames of another width are skipped, and reported.
