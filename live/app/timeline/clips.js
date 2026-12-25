@@ -20,7 +20,7 @@ export const LANE = CLIP_HEIGHT + 6;
  * @property {Float32Array} data  length * dim values, sample-major: data[i * dim + d]
  * @property {string} [layer]  the latent recording layer it is on, which plays it (app/stack/latentPlayback.js).
  *   Every clip has one: one without (older peers' code) or whose layer is gone is adopted by the
- *   backmost latent layer (app/stack/stack.js)
+ *   backmost latent layer whose masks cover it, or a fresh unmasked one if none covers it (app/stack/stack.js)
  * @property {boolean} [recording]  still being recorded (app/stack/recorder.js): not saved yet
  */
 
