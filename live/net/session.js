@@ -41,6 +41,7 @@ export const shareLink = computed(() => (current.value ? makeLink(current.value,
 const unbind = [db.sync(sessions, 'net.sessions'), db.sync(currentDoc, 'net.currentDoc')];
 let disposed = false;
 let offChange = null;
+let onChange = null;
 let opening = 0;
 
 function upsert(s) {
@@ -115,13 +116,17 @@ export async function open(docUrl) {
       await h.whenReady(['ready']);
       if (n !== opening || disposed) return;
     }
-    const onChange = () => {
+    onChange = () => {
       version.value++;
       const name = h.doc()?.meta?.name;
       if (name && name !== current.value?.name) upsert({ ...current.value, name });
     };
     h.on('change', onChange);
-    offChange = () => h.off('change', onChange);
+    offChange = () => {
+      h.off('change', onChange);
+      const t = trialFork.value;
+      if (t?.fork) t.fork.off('change', onChange);
+    };
     // Older documents: add the containers in a change of their own, before anything goes into them.
     const d0 = h.doc();
     if (!d0?.state || !d0?.code?.changes || !d0?.code?.incorporated)
@@ -186,12 +191,14 @@ const offTrial = vfs.onTrial(async ({ phase, overlayId }) => {
     if (!h || trialFork.value) return;
     const fork = repo.clone(h);
     trialFork.value = { original: h, fork, overlayId, since: Date.now() };
+    if (onChange) fork.on('change', onChange);
     handle.value = fork;
     return;
   }
   const t = trialFork.value;
   if (!t) return;
   trialFork.value = null;
+  if (onChange) t.fork.off('change', onChange);
   if (phase === 'keep') t.original.merge(t.fork);
   if (handle.value === t.fork) handle.value = t.original;
   trialEnded.value = { outcome: phase, since: t.since };
