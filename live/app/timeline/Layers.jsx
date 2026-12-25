@@ -58,7 +58,7 @@ export default function Layers() {
 
     // Capture phase, so the clip canvas never sees these gestures.
     const onPointerDownCapture = (e) => {
-      if (e.button !== 0 || e.target.closest('.stack, .mask-tools')) return;
+      if (e.button !== 0 || e.target.closest('.stack, .mask-tools, .minimap')) return;
       const owner = toolTarget();
       if (!owner) return;
       const tool = maskTool.value;
