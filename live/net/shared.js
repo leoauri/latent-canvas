@@ -52,8 +52,12 @@ function dropped(key, why) {
   console.warn(`shared: edit of ${key} not written to the document: ${why}`);
 }
 
-/** @type {Map<string, Binding>} */
+/** @type {Map<string, Binding[]>} per key: newest last; the newest is active. A stack, because a hot
+ * reload evaluates the new module before disposing the old one, and a rollback disposes the new one:
+ * unbinding the active binding restores the previous instead of leaving the key unbound (and the old
+ * module instance running unsynced). This mirrors the registry in live/ui/FloatingWindow.jsx. */
 const bindings = new Map();
+const active = (key) => bindings.get(key)?.at(-1);
 const dirty = new Set();
 let timer = 0;
 let applying = false; // true while writing doc → signals
@@ -123,9 +127,43 @@ export function shared(key, sig, opts = {}) {
     // value to adopt when this machine's first session is created (e.g. migrated from kv)
     seedFrom: opts.seedFrom ?? (() => sig.value),
   };
-  bindings.get(key)?.unbind();
-  bindings.set(key, b);
-  const offSig = sig.subscribe((v) => {
+  // Pause the previous binding for this key (if any) without destroying it: a rolled-back swap
+  // disposes only the newly created module, so unbinding the new binding must restore the old one
+  // instead of leaving the key unbound while the old module instance keeps running.
+  const stack = bindings.get(key) ?? [];
+  if (stack.length) deactivate(stack.at(-1));
+  stack.push(b);
+  bindings.set(key, stack);
+  activate(b);
+  b.unbind = () => {
+    if (dirty.has(key)) flush();
+    deactivate(b);
+    const list = bindings.get(key);
+    if (!list) return;
+    const i = list.indexOf(b);
+    if (i === -1) return;
+    list.splice(i, 1);
+    if (!list.length) bindings.delete(key);
+    // Unbound the active binding: re-activate the one below it (rollback / a failed stage).
+    else if (i === list.length) activate(list.at(-1));
+  };
+  return b.unbind;
+}
+
+/**
+ * (Re)subscribes a binding to its signal and to the open session handle, so its local edits reach
+ * the document and document changes reach the signal. Idempotent: a binding's previous subscriptions
+ * are torn down first, so calling it again on an already-active binding is harmless.
+ *
+ * The handle is subscribed before the signal: `subscribe` fires its callback immediately, so this
+ * order lets `attach` run first (setting attachedTo and the synced signal value), and the signal's
+ * immediate fire then matches fromDocValue and returns — instead of spuriously reporting a dropped
+ * edit on every registration and re-activation (rollback).
+ */
+function activate(b) {
+  deactivate(b);
+  b.offDoc = handle.subscribe((h) => attach(b, h)); // subscribe callbacks are untracked
+  b.offSig = b.sig.subscribe((v) => {
     if (b.local.size && b.attachedTo && b.localsLoaded && Array.isArray(v)) saveLocals(b, v);
     // Our own write from the document isn't an edit. `applying` alone can't tell: a write made
     // inside an effect (attach runs in handle.subscribe) notifies only after the effect, when
@@ -134,23 +172,26 @@ export function shared(key, sig, opts = {}) {
     if (!b.attachedTo) {
       // Before a session is open nothing is shared; with one open, the document's value will
       // replace this edit when the binding attaches.
-      if (handle.peek()) dropped(key, 'not attached to the open document');
+      if (handle.peek()) dropped(b.key, 'not attached to the open document');
       return;
     }
-    dirty.add(key);
+    dirty.add(b.key);
     clearTimeout(timer);
     timer = setTimeout(flush, FLUSH_MS);
   });
-  const offDoc = handle.subscribe((h) => attach(b, h)); // subscribe callbacks are untracked
-  b.unbind = () => {
-    if (dirty.has(key)) flush();
-    offSig();
-    offDoc();
-    b.offChange?.();
-    clearTimeout(b.rereadTimer);
-    if (bindings.get(key) === b) bindings.delete(key);
-  };
-  return b.unbind;
+}
+
+/** Pauses a binding (keeping it in its stack so activate() can bring it back on rollback). */
+function deactivate(b) {
+  b.offSig?.();
+  b.offDoc?.();
+  b.offChange?.();
+  b.offSig = null;
+  b.offDoc = null;
+  b.offChange = null;
+  b.attachedTo = null; // attach() re-establishes it when the binding is re-activated
+  clearTimeout(b.rereadTimer);
+  b.rereadTimer = null;
 }
 
 function attach(b, h) {
@@ -457,12 +498,12 @@ let flushing = false;
 /** Writes pending local edits to the document as one change labelled `label`. */
 export function flush(label, origin = 'local') {
   clearTimeout(timer);
-  for (const k of dirty) if (!bindings.get(k)?.attachedTo) dropped(k, bindings.has(k) ? 'detached before writing' : 'unbound before writing');
-  const keys = [...dirty].filter((k) => bindings.get(k)?.attachedTo);
+  for (const k of dirty) if (!active(k)?.attachedTo) dropped(k, bindings.has(k) ? 'detached before writing' : 'unbound before writing');
+  const keys = [...dirty].filter((k) => active(k)?.attachedTo);
   dirty.clear();
   if (!keys.length) return null;
-  const h = bindings.get(keys[0]).attachedTo;
-  for (const k of keys) if (bindings.get(k).attachedTo !== h) dropped(k, 'attached to a different document');
+  const h = active(keys[0]).attachedTo;
+  for (const k of keys) if (active(k).attachedTo !== h) dropped(k, 'attached to a different document');
   const before = h.heads();
   flushing = true;
   try {
@@ -470,13 +511,13 @@ export function flush(label, origin = 'local') {
       (d) => {
         d.state ??= {};
         for (const k of keys) {
-          const b = bindings.get(k);
+          const b = active(k);
           if (b.attachedTo !== h) continue;
           { const cur = d.state[k]; const c = container(b, cur); if (c !== cur) d.state[k] = c; }
           writeInto(b, d.state[k], b.sig.value);
         }
       },
-      { message: JSON.stringify({ label: label ?? (keys.length === 1 ? bindings.get(keys[0]).label : `edit ${keys.join(', ')}`), origin }) },
+      { message: JSON.stringify({ label: label ?? (keys.length === 1 ? active(keys[0]).label : `edit ${keys.join(', ')}`), origin }) },
     );
   } catch (err) {
     // The edits stay in the signals; marking them dirty again retries them with the next edit.
@@ -488,12 +529,12 @@ export function flush(label, origin = 'local') {
   } finally {
     flushing = false;
   }
-  for (const k of keys) checkDrift(bindings.get(k));
+  for (const k of keys) checkDrift(active(k));
   const after = h.heads();
   if (same(before, after)) return null;
   stats.writes++;
   stats.lastWrite = { at: Date.now(), key: keys.join(',') };
-  return history.record({ label: label ?? keys.map((k) => bindings.get(k).label).join(', '), origin, keys, before, after, coalesce: !label });
+  return history.record({ label: label ?? keys.map((k) => active(k).label).join(', '), origin, keys, before, after, coalesce: !label });
 }
 
 /** Writes value v (signal form) into the doc's state[key] object `s`, as a diff against b.seen. */
@@ -603,10 +644,11 @@ export function act(label, fn, { origin = 'local' } = {}) {
 export const sharedKeys = () => [...bindings.keys()];
 /** True while this page writes its own edits to the document (a change event then isn't remote). */
 export const writing = () => flushing;
-/** Debugging: a binding's internals. */
-export const binding = (key) => bindings.get(key);
+/** Debugging: the active binding's internals. */
+export const binding = (key) => active(key);
 
 export function dispose() {
   flush();
-  for (const b of [...bindings.values()]) b.unbind();
+  for (const stack of [...bindings.values()]) for (const b of [...stack]) deactivate(b);
+  bindings.clear();
 }
