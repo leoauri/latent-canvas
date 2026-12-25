@@ -180,6 +180,10 @@ function InputDot({ ids, top }) {
 
 export default function Playhead() {
   const ref = useRef(null);
+  // True while a left-drag seek from this host is in progress, so the follow effect below
+  // doesn't page the view under the held pointer (which would re-map its screen x to a
+  // different time and seek → page → seek the cue forward).
+  const dragging = useRef(false);
 
   useEffect(() => {
     const host = ref.current.parentElement;
@@ -194,8 +198,10 @@ export default function Playhead() {
     };
     const onPointerDown = (e) => {
       if (e.button !== 0) return;
+      dragging.current = true;
       seekTo(e);
       const up = () => {
+        dragging.current = false;
         window.removeEventListener('pointermove', seekTo);
         window.removeEventListener('pointerup', up);
         window.removeEventListener('pointercancel', up);
@@ -225,9 +231,11 @@ export default function Playhead() {
 
   const shown = heardTime(time.value);
 
-  // Follow playback.
+  // Follow playback. Frozen while the user is dragging the playhead on this host: the drag's
+  // own seeks would otherwise page the view under the held pointer, re-mapping its screen x to
+  // a later time and feeding back into the next seek (rockets the cue forward).
   useEffect(() => {
-    if (!playing.value || !follow.value) return;
+    if (!playing.value || !follow.value || dragging.current) return;
     const width = ref.current.clientWidth;
     const x = timeToX(shown);
     if (x < 0 || x > width - FOLLOW_MARGIN) placeTimeAt(shown, FOLLOW_MARGIN);
