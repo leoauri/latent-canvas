@@ -40,24 +40,28 @@ export function connectSignaling(url, topic, { onOpen, onMessage, onStatus }) {
       try { msg = JSON.parse(e.data); } catch { return; }
       if (msg?.type === 'publish' && msg.topic === topic) onMessage(msg.data);
     };
-    ws.onclose = () => {
-      clearInterval(pingTimer);
-      ws = null;
+    // An error also ends the socket: Node 22 fires no close event after a failed connection attempt
+    ws.onclose = ws.onerror = () => {
+      detach();
       if (closed) return;
       onStatus?.('closed');
       retryTimer = setTimeout(open, Math.min(MAX_BACKOFF_MS, 500 * 2 ** retry++));
     };
-    ws.onerror = () => {}; // onclose follows
+  }
+
+  // Let go of the socket, so that nothing it still does counts
+  function detach() {
+    const dead = ws;
+    dead.onclose = dead.onerror = dead.onmessage = dead.onopen = null;
+    try { dead.close(); } catch {}
+    clearInterval(pingTimer);
+    ws = null;
   }
 
   // Give up on a silent socket now: its close handshake would never finish, so onclose may not
   // fire for minutes. Detach it and reconnect.
   function drop() {
-    const dead = ws;
-    dead.onclose = dead.onmessage = dead.onopen = null;
-    try { dead.close(); } catch {}
-    clearInterval(pingTimer);
-    ws = null;
+    detach();
     onStatus?.('closed');
     retryTimer = setTimeout(open, 0);
   }
