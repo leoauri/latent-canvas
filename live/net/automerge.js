@@ -5,9 +5,10 @@
 // interrupted. One change at a time, oldest first in causal order. A change the agent holds back
 // (or fails on) stays in the Changes window for the user, with the agent's reason.
 //
-// Jobs, by change id: { state, sessionId?, note?, at, tries?, retryAt?, pulled? }
+// Jobs, by change id: { state, sessionId?, note?, why?, at, tries?, retryAt?, pulled? }
 //   state: 'reviewing' (agent working) | 'waiting' (ready to apply, waiting for a pause) | 'merged'
 //          | 'held' (the agent didn't apply it: note says why) | 'failed' (error: note)
+//   why: for a module, what kept it from being applied without an agent
 // Kept in localStorage, so held changes aren't reviewed again on every boot; an unfinished job
 // (the page reloaded under it) is started again.
 //
@@ -21,7 +22,8 @@
 // its verdict, and the verdicts of what is staged with it, asking redundant.js to check them first.
 //
 // A change that is a module exactly as our own library has it, and that applies cleanly, needs no agent:
-// it is applied at the next pause. In a session made on an older base (base.js) nothing is auto-merged: its
+// it is applied at the next pause. The library is read again before a module is judged: it may have been
+// added there since this page loaded. In a session made on an older base (base.js) nothing is auto-merged: its
 // code was written for features this base doesn't have.
 //
 // Base merges: when the base (live/ on disk) changes under this session's own version of files and
@@ -215,28 +217,38 @@ function lastText(s) {
   return null;
 }
 
-/** Whether `c`, and all it brings with it, are modules as our own library has them, and apply cleanly. */
-function asIs(c) {
+/** Why `c` needs an agent, or null: it, and all it brings with it, are modules as our own library has them, and apply cleanly. */
+function whyAgent(c) {
   const p = changes.plan(c.id);
-  return p.clean && p.order.every((id) => modules.isOriginal(changes.published.peek().find((x) => x.id === id) ?? {}));
+  for (const id of p.order) {
+    const x = changes.published.peek().find((y) => y.id === id) ?? {};
+    if (!modules.isOriginal(x)) return `“${nameOf(id)}” is ${modules.moduleLabel(x) ?? 'not a module'}`;
+  }
+  return p.clean ? null : "it doesn't merge cleanly";
 }
 
 async function run(c) {
   active.value = c.id;
   const doc = session.currentDoc.peek();
-  setJob(c.id, { state: 'reviewing', doc, note: null });
+  let why = whyAgent(c);
+  setJob(c.id, { state: 'reviewing', doc, note: null, why: c.module ? why : null });
   let state = 'failed', note = null;
-  if (asIs(c)) {
+  if (!why) {
     try {
       setJob(c.id, { state: 'waiting' });
       await waitForIdle(null, doc);
       if (!autoMergeOn.peek()) return void settle(c, 'failed', 'switched off');
-      const r = asIs(c) ? await changes.apply(c.id) : { ok: false }; // our code may have changed while we waited
-      if (r.ok) return void settle(c, 'merged', 'the module as your library has it');
+      why = whyAgent(c); // our code may have changed while we waited
+      if (!why) {
+        const r = await changes.apply(c.id);
+        if (r.ok) return void settle(c, 'merged', 'the module as your library has it');
+        why = `applying it failed: ${r.message || (r.errors ?? []).map((e) => `${e.path}: ${e.message}`).join('; ') || 'no reason given'}`;
+      }
     } catch (e) {
       if (session.currentDoc.peek() !== doc) return void settle(c, 'failed', String(e?.message || e));
+      why = `applying it failed: ${e?.message || e}`;
     }
-    setJob(c.id, { state: 'reviewing' }); // it doesn't work here as it is: an agent makes it fit
+    setJob(c.id, { state: 'reviewing', why }); // it doesn't work here as it is: an agent makes it fit
   }
   try {
     const [{ newSession, getSession }, { sendMessage }] = await Promise.all([import('../chat/store.js'), import('../chat/agent.js')]);
@@ -395,10 +407,14 @@ function nextStep(c) {
   return c;
 }
 
+// Module changes the library was read again for (ids), and whether it is being read now.
+const readFor = new Set();
+const reading = signal(false);
+
 // One at a time: when nothing runs, start on the oldest change not handled yet (or failed and due
 // again), and not redundant.
 const offRun = effect(() => {
-  if (!autoMergeOn.value || session.status.value !== 'ready' || active.value || outdated.value) return;
+  if (!autoMergeOn.value || session.status.value !== 'ready' || active.value || outdated.value || reading.value) return;
   const all = jobs.value;
   clock.value; // look again when a failed job is due
   // The base merges first: peers' changes then merge onto the session as it will be.
@@ -411,6 +427,13 @@ const offRun = effect(() => {
   const todo = changes.catchUpList.value.filter((c) => (!all[c.id] || canRetry(all[c.id])) && !redundant.isRedundant(c));
   if (!todo.length) return;
   if (todo.some((c) => c.module) && !modules.library.value) return; // still reading the library
+  const unread = todo.filter((c) => c.module && !readFor.has(c.id));
+  if (unread.length) {
+    for (const c of unread) readFor.add(c.id);
+    reading.value = true;
+    modules.refresh().finally(() => (reading.value = false));
+    return;
+  }
   queueMicrotask(() => {
     if (active.peek() || !autoMergeOn.peek()) return;
     const left = awaitingVerdict.peek().filter((id) => todo.some((c) => c.id === id));

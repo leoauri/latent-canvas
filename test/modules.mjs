@@ -6,12 +6,15 @@
 //
 //   npm test, or on its own: node test/modules.mjs        (takes under a minute; its own rig on port 5297)
 import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const env = { ...process.env, E2E_PORT: '5297', REDAW_SIGNAL_URL: '', REDAW_MODULE_DIRS: ['modules', 'test/fixtures/modules'].join(path.delimiter) };
+const LATE = await fs.mkdtemp(path.join(os.tmpdir(), 'redaw-modules-')); // a library folder that fills while the pages are open
+const env = { ...process.env, E2E_PORT: '5297', REDAW_SIGNAL_URL: '', REDAW_MODULE_DIRS: ['modules', 'test/fixtures/modules', LATE].join(path.delimiter) };
 const rig = async (...a) => (await promisify(execFile)(process.execPath, [path.join(ROOT, 'scripts/e2e.mjs'), ...a], { env, cwd: ROOT, maxBuffer: 1e8 })).stdout.trim();
 const t0 = Date.now();
 const step = (s) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0).padStart(3)}s] ${s}`);
@@ -182,6 +185,22 @@ async function userAndAutoMerge() {
   await wait('D', `vfs.modules.has('caption') && !!document.querySelector('.caption')`, 30000);
   step('auto-merge took that one too');
 
+  await addLate('late', `document.body.dataset.late = 'yes';`);
+  if (await run('D', `return !!L('net/modules.js').inLibrary('late')`)) fail('D has not read the library again yet');
+  await shareLate('late');
+  await wait('D', `vfs.modules.has('late') && document.body.dataset.late === 'yes'`, 30000);
+  const late = await run('D', `return Object.values(L('net/automerge.js').jobs.value).at(-1)`);
+  if (late.state !== 'merged' || late.sessionId || late.why) fail('a module newer than the page is applied without an agent', late);
+  step('auto-merge took a module added to the library after the page loaded');
+
+  // One that works for C but not for D: it goes to an agent (which has no key here), and the job says why.
+  await noErrors('D');
+  await run('D', `window.refuseLate = true`);
+  await addLate('refused', `if (window.refuseLate) throw new Error('not on this page');`);
+  await shareLate('refused');
+  await wait('D', `Object.values(L('net/automerge.js').jobs.value).some((j) => /not on this page/.test(j.why))`, 30000);
+  step('when a module does not apply as it is, the job says why an agent got it');
+
   const old = await run('D', `
     const h = L('net/session.js').handle.value;
     const now = L('net/base.js').outdated.value;
@@ -190,7 +209,18 @@ async function userAndAutoMerge() {
     return { now };`);
   if (old.now) fail('a new session is current', old);
   await noErrors('C');
-  await noErrors('D');
+}
+
+/** Puts a module in the library while the pages are open. */
+async function addLate(id, source) {
+  await fs.mkdir(path.join(LATE, id));
+  await fs.writeFile(path.join(LATE, id, 'index.js'), source);
+  await fs.writeFile(path.join(LATE, id, 'module.json'), JSON.stringify({ name: id, version: '1.0', description: 'A test module.' }));
+}
+/** C reads the library again, and adds module `id` (which publishes it). */
+async function shareLate(id) {
+  const r = await run('C', `await L('net/modules.js').refresh(); return L('net/modules.js').add('${id}')`);
+  if (!r.ok) fail(`C adds ${id}`, r);
 }
 
 /** E: the streams and the canvas, without modules. */
@@ -348,5 +378,6 @@ try {
   console.error(`FAIL: ${e.stack}`);
 } finally {
   await rig('down').catch(() => {});
+  await fs.rm(LATE, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);
