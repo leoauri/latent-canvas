@@ -363,7 +363,10 @@ function nextStep(c) {
   if (redundant.isRedundant(c)) return null; // judged just now: left out like the others
   for (const id of p.order) {
     const d = all[id];
-    if (id === c.id || !d || redundant.isRedundant(byId(id) ?? {})) continue; // not tried yet (staged with c), or the base has it
+    if (id === c.id || redundant.isRedundant(byId(id) ?? {})) continue; // the base has it
+    if (changes.dismissed.peek().has(id))
+      return void setJob(c.id, { state: 'held', note: `builds on “${nameOf(id)}”, which you dismissed` }), null;
+    if (!d) continue; // not tried yet (staged with c)
     if (d.state === 'held') return void setJob(c.id, { state: 'held', note: `builds on “${nameOf(id)}”, which was held back${d.note ? `: ${d.note}` : ''}` }), null;
     if (d.state !== 'failed') continue;
     const dep = byId(id);
