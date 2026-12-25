@@ -227,6 +227,11 @@ function ChangeItem({ c, trial }) {
   const parallel = changes.parallelTo(c);
   const onTrial = trial?.overlayId === `peer:${c.id}`;
   const canApply = !applied && !trial && !plan.missing.length && (plan.clean || (pv && !pv.conflicts.length && !pv.unresolved.length));
+  // Auto-merge working on this change (reviewing or waiting): its agent session owns the peer:<id>
+  // overlay, so Preview/Try/Apply/Adapt would wipe its buffered edits (stage() guards this too).
+  const amJob = automerge.jobOf(c.id);
+  const amActive = amJob && (amJob.state === 'reviewing' || amJob.state === 'waiting');
+  const amTitle = amActive ? 'Auto-merge is working on this change; stop it or let it finish first' : null;
 
   const run = async (label, fn) => {
     setBusy(label);
@@ -374,10 +379,10 @@ function ChangeItem({ c, trial }) {
       )}
       {!applied && (
         <div class="net-row net-actions">
-          <button class="net-small" disabled={!!busy} onClick={preview} title="Check how it merges onto your code">Preview</button>
-          <button class="net-small" disabled={!!busy || !!trial || !!plan.missing.length || !!plan.failures?.length} onClick={tryIt} title="Run it live without committing">Try</button>
-          <button class="net-small" disabled={!!busy || !canApply} onClick={apply} title={canApply ? 'Commit it' : 'Only when it merges cleanly (preview first) and nothing is on trial'}>Apply</button>
-          <button class="net-small" disabled={!!busy || !!trial} onClick={adapt} title="Have a chat agent adapt it to your code">Adapt with agent</button>
+          <button class="net-small" disabled={!!busy || amActive} onClick={preview} title={amTitle || 'Check how it merges onto your code'}>Preview</button>
+          <button class="net-small" disabled={!!busy || !!trial || amActive || !!plan.missing.length || !!plan.failures?.length} onClick={tryIt} title={amTitle || 'Run it live without committing'}>Try</button>
+          <button class="net-small" disabled={!!busy || !canApply || amActive} onClick={apply} title={amTitle || (canApply ? 'Commit it' : 'Only when it merges cleanly (preview first) and nothing is on trial')}>Apply</button>
+          <button class="net-small" disabled={!!busy || !!trial || amActive} onClick={adapt} title={amTitle || 'Have a chat agent adapt it to your code'}>Adapt with agent</button>
           {!dismissed && !mine && <button class="net-small" disabled={!!busy} onClick={() => changes.dismiss(c.id)}>Dismiss</button>}
         </div>
       )}
