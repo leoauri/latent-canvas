@@ -87,7 +87,7 @@ export async function open(docUrl) {
   const n = ++opening;
   offChange?.();
   offChange = null;
-  handle.value = null;
+  if (!trialFork.value) handle.value = null;
   error.value = null;
   status.value = 'loading';
   currentDoc.value = docUrl;
@@ -131,7 +131,7 @@ export async function open(docUrl) {
         d.code.changes ??= {};
         d.code.incorporated ??= {};
       });
-    handle.value = h;
+    if (!trialFork.value) handle.value = h;
     status.value = 'ready';
     onChange();
   } catch (e) {
