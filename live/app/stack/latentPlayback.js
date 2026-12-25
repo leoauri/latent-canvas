@@ -48,12 +48,16 @@ function begin(id) {
     for (const c of clips.value) {
       if (c.recording || c.t + duration(c) <= from || c.t > now || isBaked(c.id)) continue;
       const y = c.y + CLIP_HEIGHT / 2;
-      // From the sample under `from` (or the next after the last one sent), up to `now`.
-      let i = Math.max(Math.floor((from - c.t) * c.rate), (run.last.get(c.id) ?? -1) + 1, 0);
+      // From the sample under `from` (or the next after the last one sent), up to `now`. A clip
+      // moved during playback keeps its id but changes t/rate/length, so the cached index is only
+      // valid while its geometry matches: a mismatch resumes from the sample under the playhead,
+      // the mid-sample entry the header contract defines for a fresh start.
+      const l = run.last.get(c.id);
+      let i = Math.max(Math.floor((from - c.t) * c.rate), l && l.t === c.t && l.rate === c.rate && l.length === c.length ? l.i + 1 : 0, 0);
       for (; i < c.length; i++) {
         const ts = Math.max(c.t + i / c.rate, from);
         if (ts > now) break;
-        run.last.set(c.id, i);
+        run.last.set(c.id, { t: c.t, rate: c.rate, length: c.length, i });
         if (!playsClip(id, c, ts, y)) {
           if (run.sounding.has(c.id)) endVoice(c.id, ts); // it left the masks (or this layer)
           continue;
