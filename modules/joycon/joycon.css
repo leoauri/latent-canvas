@@ -1,0 +1,3 @@
+.joycon-live { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.joycon-numbers { font: 11px ui-monospace, monospace; white-space: pre; min-height: 1.4em; }
+.joycon-graph { display: block; width: 100%; height: 80px; background: var(--input-bg); border-radius: 4px; }

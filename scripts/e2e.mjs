@@ -101,7 +101,8 @@ async function up() {
     const s = await request({ op: 'status' });
     return print({ already: true, ...s });
   } catch {}
-  const runDir = path.join(OUT, new Date().toISOString().replace(/[:.]/g, '-'));
+  // With the port: rigs started at the same moment (npm test) must not share a folder.
+  const runDir = path.join(OUT, `${new Date().toISOString().replace(/[:.]/g, '-')}${PORT === 5199 ? '' : `-${PORT}`}`);
   await fs.mkdir(runDir, { recursive: true });
   const log = fsSync.openSync(path.join(runDir, 'rig.log'), 'a');
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '__daemon', runDir], {
