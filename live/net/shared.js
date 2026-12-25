@@ -314,8 +314,17 @@ function fromDoc(b, d) {
     const mine = edits.get(e.id);
     if (mine) {
       const was = prevSeen.get(String(e.id));
-      seen.set(e.id, { ...e, ...Object.fromEntries(Object.keys(mine).map((f) => [f, was[f]])) });
       const v = b.decode(e, prev);
+      // When decode is pending, the signal keeps the pre-peer entity (with the local edit) until
+      // the decode resolves. Seed `seen` from that entity — not the peer's `e`, which the pending
+      // flush would otherwise treat as a local revert and write over the peer's change. `mine`'s
+      // fields keep their old `was` values so the flush still writes them. checkDrift then catches
+      // the stale signal against the peer's newer doc and re-reads, which (the next pass taking the
+      // pending-decode path) schedules the decode's re-read — so the local page picks up the peer's
+      // data once the blob is available.
+      seen.set(e.id, v?.then
+        ? { ...clean(plain(clean(b.encode(prev)))), ...Object.fromEntries(Object.keys(mine).map((f) => [f, was[f]])) }
+        : { ...e, ...Object.fromEntries(Object.keys(mine).map((f) => [f, was[f]])) });
       out.push({ ...prev, ...(v?.then ? null : v), ...mine });
       continue;
     }
