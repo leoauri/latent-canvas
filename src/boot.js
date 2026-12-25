@@ -106,6 +106,7 @@ loader.onSwap(() => {
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'z') {
     e.preventDefault();
+    if (e.repeat) return; // holding the key auto-repeats; one revert per press
     vfs.revert(1, { observeMs: 300 }).then(afterRecovery);
   }
 });
