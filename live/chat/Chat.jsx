@@ -27,6 +27,7 @@ import { dismissGuide } from '../ui/guide/guide.js';
 export { startAgentTask } from './tasks.js';
 import { scopeLabel } from './extensions.js';
 import { topWindow, showWindow, getWindow } from '../ui/windows.js';
+import { isTyping } from '../app/timeline/Playhead.jsx';
 import { FloatingWindow, registerWindowKind } from '../ui/FloatingWindow.jsx';
 import './chat.css';
 
@@ -167,9 +168,9 @@ function onGlobalKey(e) {
   if (e.code !== 'Space' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
   const active = document.activeElement;
   const inComposer = active?.matches?.('.chat-composer textarea');
+  // Let Shift+Space type a space in any text field except an empty composer, which starts a new chat.
+  if (isTyping(active) && !(inComposer && !active.value.trim())) return;
   if (inComposer) {
-    // Only an empty composer turns Shift+Space into "new chat"; otherwise it types a space.
-    if (active.value.trim()) return;
     e.preventDefault();
     e.stopPropagation();
     const winId = active.closest('[data-window]').dataset.window;
