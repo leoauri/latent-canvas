@@ -8,6 +8,7 @@
 //   { op: 'ls' }                           -> { key: value, … } of this page's localStorage (keys/tokens redacted)
 //   { op: 'ls', key }                      -> one localStorage value (missing -> 404)
 //                                             (values that are JSON come back parsed)
+//   { op: 'tab' }                          -> what tells this tab from others: { browser, title, doc, visible, focused, frame }
 //
 // Values are made JSON-safe: typed arrays and binary become { $type, length, head } summaries
 // unless `full` is set, Maps/Sets/Dates/Blobs are tagged.
@@ -57,7 +58,22 @@ const parsed = (v) => {
   }
 };
 
+function browser() {
+  const ua = navigator.userAgent;
+  if (navigator.brave) return 'Brave';
+  return [['Edge', /Edg\//], ['Opera', /OPR\//], ['Firefox', /Firefox\/|FxiOS/], ['Chrome', /Chrome\/|CriOS/], ['Safari', /Safari\//]].find(([, re]) => re.test(ua))?.[0] ?? 'unknown';
+}
+
 async function handle({ op, db: name, store, key, full }) {
+  if (op === 'tab')
+    return {
+      browser: browser(),
+      title: document.title,
+      doc: new URLSearchParams(location.hash.slice(1)).get('doc'), // not the whole address: it has the room's secret
+      visible: document.visibilityState === 'visible',
+      focused: document.hasFocus(),
+      frame: window.top !== window,
+    };
   if (op === 'ls') {
     const read = (k) => (SECRET.test(k) && localStorage.getItem(k) ? '[redacted]' : parsed(localStorage.getItem(k)));
     if (key == null) return Object.fromEntries(Object.keys(localStorage).sort().map((k) => [k, read(k)]));

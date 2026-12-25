@@ -12,7 +12,10 @@
 //          /__live/db/<db>/<store>/<key>      one value (?jkey=<json> for    src/db-bridge.js;
 //                                             non-string keys; ?full: binary data in full)
 //   GET    /__live/ls[/<key>]     -> the open page's localStorage (read-only, relayed the same way;
-//                                    both answer with header x-redaw-page: the tab that answered)
+//                                    both answer with headers x-redaw-tab and x-redaw-page: the
+//                                    tab that answered. The first to answer, or the one ?tab=
+//                                    names: an id, or a browser or session doc only one tab has)
+//   GET    /__live/tabs           -> the open tabs: [{ tab: id, browser, title, doc, visible, focused, frame }]
 //   ws event "live:changes"       [{ path, mtime, source | null }]  (disk edits: your editor, git; a burst
 //                                  of writes, such as a checkout, comes as one batch)
 //   ws     /__live/signal          WebRTC signaling relay for multiplayer rooms (vite/signal.js),
@@ -183,19 +186,59 @@ export default function livePlugin({ dir = 'live', modules = ['modules'] } = {})
       });
 
       // Read-only view of the open page's IndexedDB, relayed over the HMR socket (src/db-bridge.js).
-      const pending = new Map(); // id -> resolve
+      const pending = new Map(); // id -> called with (reply, client)
       let nextId = 0;
-      server.ws.on('live:db-reply', (data) => {
-        pending.get(data?.id)?.(data);
-        pending.delete(data?.id);
-      });
-      const askPage = (q, ms = 5000) =>
+      server.ws.on('live:db-reply', (data, client) => pending.get(data?.id)?.(data, client));
+      // Tabs are numbered as they first answer; a reload makes a new one.
+      const tabIds = new WeakMap(); // client -> 't1', …
+      let nextTab = 0;
+      const tabId = (client) => tabIds.get(client) ?? (tabIds.set(client, `t${++nextTab}`), tabIds.get(client));
+
+      /** Asks one tab (its client), or all of them when there is none: the first to answer wins. */
+      const ask = (q, client, ms = 5000) =>
         new Promise((resolve) => {
           const id = ++nextId;
-          const timer = setTimeout(() => (pending.delete(id), resolve({ ok: false, status: 504, error: 'no page answered (is a tab open on the dev server?)' })), ms);
-          pending.set(id, (r) => (clearTimeout(timer), resolve(r)));
-          server.ws.send({ type: 'custom', event: 'live:db', data: { id, ...q } });
+          const done = (r) => (clearTimeout(timer), pending.delete(id), resolve(r));
+          const timer = setTimeout(() => done({ ok: false, status: 504, error: client ? 'that tab did not answer' : 'no page answered (is a tab open on the dev server?)' }), ms);
+          pending.set(id, (r, from) => done({ ...r, tab: tabId(from) }));
+          (client ?? server.ws).send('live:db', { id, ...q });
         });
+
+      /** The open tabs: [{ tab, browser, title, doc, visible, focused, frame, client }]. Waits `ms` for those that don't answer. */
+      const listTabs = async (ms = 1500) => {
+        const all = await Promise.all([...server.ws.clients].map(async (client) => ({ client, r: await ask({ op: 'tab' }, client, ms) })));
+        return all.filter(({ r }) => r.ok).map(({ client, r }) => ({ tab: r.tab, ...r.result, client })).sort((x, y) => x.tab.slice(1) - y.tab.slice(1));
+      };
+      const shown = ({ client, ...t }) => t;
+
+      /** Asks the tab that `want` names: its id, or a browser or session document only one tab has. Without `want`, any. */
+      const askPage = async (q, want) => {
+        if (want == null) return ask(q);
+        const tabs = await listTabs();
+        const w = want.toLowerCase();
+        const byId = tabs.filter((t) => t.tab === w);
+        const found = byId.length ? byId : tabs.filter((t) => t.browser.toLowerCase() === w || (t.doc && (t.doc === want || t.doc === `automerge:${want}`)));
+        if (found.length === 1) return ask(q, found[0].client);
+        return { ok: false, status: found.length ? 409 : 404, error: found.length ? `several tabs match "${want}": choose one by its id` : `no tab matches "${want}"`, tabs: (found.length ? found : tabs).map(shown) };
+      };
+      const relay = async (res, send, q, want) => {
+        const r = await askPage(q, want);
+        if (r.page) res.setHeader('x-redaw-page', r.page);
+        if (r.tab) res.setHeader('x-redaw-tab', r.tab);
+        if (!r.ok) return send(r.status || 400, { error: r.error, ...(r.tabs && { tabs: r.tabs }) });
+        send(200, r.result);
+      };
+
+      server.middlewares.use('/__live/tabs', async (req, res) => {
+        const send = sender(res);
+        try {
+          if (!guard(req, send)) return;
+          if (req.method !== 'GET') return send(405, { error: 'method not allowed' });
+          send(200, (await listTabs()).map(shown));
+        } catch (err) {
+          send(400, { error: String(err.message || err) });
+        }
+      });
 
       server.middlewares.use('/__live/db', async (req, res) => {
         const send = sender(res);
@@ -212,10 +255,7 @@ export default function livePlugin({ dir = 'live', modules = ['modules'] } = {})
             const key = url.searchParams.has('jkey') ? JSON.parse(url.searchParams.get('jkey')) : rest.join('/');
             q = { op: 'get', db, store, key, full };
           } else q = { op: url.searchParams.has('values') ? 'all' : 'keys', db, store, full };
-          const r = await askPage(q);
-          if (r.page) res.setHeader('x-redaw-page', r.page);
-          if (!r.ok) return send(r.status || 400, { error: r.error });
-          send(200, r.result);
+          await relay(res, send, q, url.searchParams.get('tab'));
         } catch (err) {
           send(400, { error: String(err.message || err) });
         }
@@ -227,11 +267,9 @@ export default function livePlugin({ dir = 'live', modules = ['modules'] } = {})
         try {
           if (!guard(req, send)) return;
           if (req.method !== 'GET') return send(405, { error: 'method not allowed' });
-          const key = decodeURIComponent(new URL(req.url || '/', 'http://x').pathname.replace(/^\/+/, ''));
-          const r = await askPage(key ? { op: 'ls', key } : { op: 'ls' });
-          if (r.page) res.setHeader('x-redaw-page', r.page);
-          if (!r.ok) return send(r.status || 400, { error: r.error });
-          send(200, r.result);
+          const url = new URL(req.url || '/', 'http://x');
+          const key = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+          await relay(res, send, key ? { op: 'ls', key } : { op: 'ls' }, url.searchParams.get('tab'));
         } catch (err) {
           send(400, { error: String(err.message || err) });
         }

@@ -32,8 +32,16 @@ curl -sH "$H" "$DB/redaw/kv?values"                # every key and value in a st
 ```
 
 Typed arrays come back as `{ $type, length, head }` unless you add `?full`. Use `?jkey=<json>` for
-keys that are not strings. With several tabs open, the first one to answer wins; the response header
-`x-redaw-page` names the tab that did. A chat that ended in an error (bad key, rate limit, …) keeps
+keys that are not strings. With several tabs open, the first one to answer wins; the response headers
+`x-redaw-tab` and `x-redaw-page` name the tab that did. To choose one, add `?tab=` with its id, or with a
+browser or session document that only one tab has (this goes for `/__live/ls` below too):
+
+```sh
+curl -sH "$H" http://localhost:5173/__live/tabs    # open tabs: id, browser, title, doc, visible, focused, frame
+curl -sH "$H" "$DB/redaw/kv/net.sessions?tab=firefox"
+```
+
+Ids change when a tab reloads. A chat that ended in an error (bad key, rate limit, …) keeps
 it as `error`, in its record and in `chat.index`.
 
 IndexedDB lives only in the browser, so clearing site data loses it. In dev, every chat save is
