@@ -27,12 +27,27 @@ const kvKey = (doc) => `history:${doc}`;
 let saveTimer = 0;
 function save() {
   const doc = loadedFor.value;
+  // Snapshot the entries at arm time: the delayed write must persist what was in memory when save
+  // ran, not whatever entries holds when the timer fires (another document's, or [] mid-load, if the
+  // user switched documents inside the 300 ms debounce window).
+  const snapshot = entries.value;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => doc && db.put('kv', kvKey(doc), entries.value).catch(() => {}), 300);
+  saveTimer = setTimeout(() => doc && db.put('kv', kvKey(doc), snapshot).catch(() => {}), 300);
+}
+
+/** Flush any pending save for `doc` under its own key, and cancel the debounce timer. */
+function flushPending() {
+  const doc = loadedFor.value;
+  clearTimeout(saveTimer);
+  if (doc) db.put('kv', kvKey(doc), entries.value).catch(() => {});
 }
 
 const offDoc = currentDoc.subscribe(async (doc) => {
   if (doc === loadedFor.value) return;
+  // A save may be pending for the document we're leaving: flush its entries under its own key (now,
+  // while entries still holds them) and cancel the timer, so the delayed write can't later land under
+  // the old key with the new document's entries (or [] mid-load).
+  flushPending();
   loadedFor.value = null;
   entries.value = [];
   if (!doc) return;
@@ -234,6 +249,5 @@ export function restore(at, { key, id } = {}) {
 export function dispose() {
   offDoc();
   offTrial();
-  clearTimeout(saveTimer);
-  if (loadedFor.value) db.put('kv', kvKey(loadedFor.value), entries.value).catch(() => {});
+  flushPending();
 }
