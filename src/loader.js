@@ -108,8 +108,9 @@ export class Loader {
     const [imports] = parseImports(code);
     const out = [];
     for (const imp of imports) {
-      // es-module-lexer 3 records: { type: 'static'|'dynamic'|'import-meta'|..., specifier, start, end }
-      if (imp.type !== 'static' && imp.type !== 'dynamic') continue;
+      // es-module-lexer 3 records: { type: 'static'|'dynamic'|'reexport-star'|'import-meta'|..., specifier, start, end }
+      // 'reexport-star' is `export * from '...'`; its start..end spans the bare specifier, same as 'static'.
+      if (imp.type !== 'static' && imp.type !== 'dynamic' && imp.type !== 'reexport-star') continue;
       if (imp.specifier == null || imp.typeOnly) continue; // computed dynamic specifier: left alone
       // For static imports start..end is the bare specifier; for dynamic ones it includes quotes.
       out.push({ spec: imp.specifier, start: imp.start, end: imp.end, dynamic: imp.type === 'dynamic' });
