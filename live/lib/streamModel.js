@@ -264,7 +264,7 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
         voice.units++;
         if (st === anira_status.ANIRA_MISSED) voice.missed++;
         h = heap(m);
-        onOutput(h.HEAPF32.slice(outData / 4, outData / 4 + outN), { missed: st === anira_status.ANIRA_MISSED, start });
+        onOutput.push(h.HEAPF32.slice(outData / 4, outData / 4 + outN), { missed: st === anira_status.ANIRA_MISSED, start });
       }
     }
 
@@ -297,9 +297,13 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
       pending = [];
       voice.t0 = null;
       seed = lat;
-      onOutput = fn;
+      onOutput = typeof fn === 'function' ? { push: fn, flush: () => {} } : fn;
     };
-    voice.end = () => ((onOutput = null), (voice.offline = false));
+    voice.end = () => {
+      if (onOutput) onOutput.flush?.();
+      onOutput = null;
+      voice.offline = false;
+    };
     voice.free = () => m._free(base);
     return voice;
   }
@@ -326,13 +330,7 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
    */
   function audioIn(pushUnit) {
     let rs = null, s0 = 0, inCount = 0, unit = null, n = 0, outCount = 0;
-    return (data, start) => {
-      if (!rs || Math.abs(start - (s0 + inCount)) > 1) {
-        rs = ratio === 1 ? { push: (x) => x } : createResampler(sampleRate, modelRate);
-        (s0 = start), (inCount = 0), (unit = new Float32Array(input.samples)), (n = 0), (outCount = 0);
-      }
-      inCount += data.length;
-      const x = rs.push(data);
+    const accumulate = (x) => {
       for (let i = 0; i < x.length; ) {
         const k = Math.min(input.samples - n, x.length - i);
         unit.set(x.subarray(i, i + k), n);
@@ -344,19 +342,48 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
         }
       }
     };
+    return {
+      push(data, start) {
+        if (!rs || Math.abs(start - (s0 + inCount)) > 1) {
+          rs = ratio === 1 ? { push: (x) => x, flush: () => new Float32Array(0) } : createResampler(sampleRate, modelRate);
+          (s0 = start), (inCount = 0), (unit = new Float32Array(input.samples)), (n = 0), (outCount = 0);
+        }
+        inCount += data.length;
+        accumulate(rs.push(data));
+      },
+      /** Drains the resampler tail and pushes the final zero-padded partial unit. */
+      flush() {
+        if (!rs) return;
+        accumulate(rs.flush());
+        if (n > 0) pushUnit(unit, Math.round(s0 + outCount * ratio));
+        (n = 0), (rs = null);
+      },
+    };
   }
 
   /** Model-rate audio units out -> context-rate chunks, each with its context start frame. */
   function audioOut(onOut) {
-    if (ratio === 1) return onOut;
+    if (ratio === 1) return { push: onOut, flush: () => {} };
     let rs = null, s0 = 0, expect = null, count = 0;
-    return (data, info) => {
-      if (expect === null || Math.abs(info.start - expect) > 1) (rs = createResampler(modelRate, sampleRate)), (s0 = Math.round(info.start)), (count = 0);
-      expect = info.start + unitFrames;
-      const y = rs.push(data);
-      if (!y.length) return;
-      onOut(y, { ...info, start: s0 + count });
-      count += y.length;
+    return {
+      push(data, info) {
+        if (expect === null || Math.abs(info.start - expect) > 1) (rs = createResampler(modelRate, sampleRate)), (s0 = Math.round(info.start)), (count = 0);
+        expect = info.start + unitFrames;
+        const y = rs.push(data);
+        if (!y.length) return;
+        onOut(y, { ...info, start: s0 + count });
+        count += y.length;
+      },
+      /** Drains the resampler tail so the stream ends at the same length a zero-padded flush gives. */
+      flush() {
+        if (!rs) return;
+        const y = rs.flush();
+        if (y.length) {
+          onOut(y, { missed: false, start: s0 + count });
+          count += y.length;
+        }
+        (rs = null);
+      },
     };
   }
 
@@ -382,7 +409,7 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
       let push = (data, start) => v.push(data, start);
       if (output.kind === 'audio') v.begin(audioOut(onOutput));
       else v.begin(onOutput);
-      if (input.kind === 'audio') push = audioIn(push);
+      if (input.kind === 'audio') push = audioIn(push).push;
       busy.add(v);
       return {
         push,
@@ -415,8 +442,11 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
       v.offline = true;
       v.begin(output.kind === 'audio' ? audioOut(collect) : collect);
       const units = []; // [unit, start]
-      if (input.kind === 'audio') audioIn((u, start) => units.push([u, start]))(data, 0);
-      else {
+      if (input.kind === 'audio') {
+        const a = audioIn((u, start) => units.push([u, start]));
+        a.push(data, 0);
+        a.flush();
+      } else {
         const w = input.dim;
         const n = Math.floor(data.length / w);
         for (let i = 0; i < n; i++) units.push([data.subarray(i * w, (i + 1) * w), Math.round(i * unitFrames)]);
