@@ -347,12 +347,14 @@ export async function put(data, { name, type } = {}) {
   const hashes = new Uint8Array(Math.ceil(size / CHUNK_SIZE) * 32);
   const hexes = [];
   let i = 0;
+  // Hash every chunk before writing any: remove() computes "chunks still in use" from `store`, so
+  // the entry (referencing these chunks) must exist before a chunk file is relied on as the only
+  // copy of a shared chunk. scan()'s orphan cleanup guards the same hazard by age; registering
+  // here closes the same-tab window regardless of chunk age.
   for await (const buf of chunksOf(blob)) {
     const h = await sha256(buf);
     hashes.set(h, 32 * i++);
-    const hex = toHex(h);
-    hexes.push(hex);
-    if (!(await chunkStored(hex, buf.length))) await writeChunk(hex, buf);
+    hexes.push(toHex(h));
   }
   const hash = await rootOf(hashes, size);
   let e = store.get(hash);
@@ -363,7 +365,13 @@ export async function put(data, { name, type } = {}) {
     if (name && !e.meta.name) e.meta.name = name;
     if (type && !e.meta.type) e.meta.type = type;
   }
-  for (let k = 0; k < e.n; k++) setBit(e, k);
+  let k = 0;
+  for await (const buf of chunksOf(blob)) {
+    const hex = e.meta.chunks[k];
+    if (!(await chunkStored(hex, buf.length))) await writeChunk(hex, buf);
+    setBit(e, k);
+    k++;
+  }
   await saveMeta(e);
   publish(hash);
   dirty.add(hash);
@@ -438,7 +446,15 @@ export async function remove(hash) {
   await meta.removeEntry(`${hash}.json`).catch(() => {});
   const used = new Set();
   for (const o of store.values()) for (const hex of o.meta.chunks) used.add(hex);
-  for (const hex of new Set(e.meta.chunks)) if (!used.has(hex)) await chunks.removeEntry(hex).catch(() => {});
+  // An unreferenced chunk may belong to an in-flight put() in this or another tab whose entry isn't
+  // in this tab's `store` yet; skip freshly-written chunk files, as scan()'s orphan cleanup does.
+  const old = Date.now() - ORPHAN_AGE_MS;
+  for (const hex of new Set(e.meta.chunks)) {
+    if (used.has(hex)) continue;
+    const f = await fileOf(chunks, hex);
+    if (f && f.lastModified > old) continue;
+    await chunks.removeEntry(hex).catch(() => {});
+  }
 }
 
 /** Peers known to hold (part of) a blob: peerId -> { complete, have }. */
