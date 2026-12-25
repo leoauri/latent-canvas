@@ -55,6 +55,7 @@ const HEX_RE = /^[0-9a-f]{64}$/;
  * @property {number} chunks    chunk count
  * @property {number} have      chunks stored
  * @property {boolean} complete
+ * @property {string|null} bundle  the model bundle this blob belongs to, if any (see app/assetDrag.js)
  *
  * @typedef {object} TransferInfo
  * @property {'fetching'|'waiting'|'done'|'error'} state  waiting: no peer has it (or none answers)
@@ -177,6 +178,7 @@ const summary = (e) => ({
   chunks: e.n,
   have: e.have,
   complete: isComplete(e),
+  bundle: e.meta.bundle ?? null,
 });
 function publish(...hashes) {
   const next = { ...index.value };
@@ -337,8 +339,14 @@ export function ready() {
 
 // ---- API --------------------------------------------------------------------------------
 
-/** Stores bytes locally; resolves to their id. */
-export async function put(data, { name, type } = {}) {
+/**
+ * Stores bytes locally; resolves to their id. `bundle`, when given, tags this blob as part of a
+ * model bundle (the same id on every file of one model), so app/assetDrag.js can reconstruct a
+ * dragged file's own model rather than mixing in another model's same-named files. It is set only
+ * once (the first importer that tags it); identical content shared by several models keeps the
+ * first tag, which is correct for assembling any of them.
+ */
+export async function put(data, { name, type, bundle } = {}) {
   await ready();
   const blob = toBlob(data);
   name ??= data?.name ?? null;
@@ -357,11 +365,12 @@ export async function put(data, { name, type } = {}) {
   const hash = await rootOf(hashes, size);
   let e = store.get(hash);
   if (!e) {
-    e = newEntry(hash, { size, name, type, added: Date.now(), chunks: hexes });
+    e = newEntry(hash, { size, name, type, added: Date.now(), bundle: bundle ?? null, chunks: hexes });
     store.set(hash, e);
   } else {
     if (name && !e.meta.name) e.meta.name = name;
     if (type && !e.meta.type) e.meta.type = type;
+    if (bundle && !e.meta.bundle) e.meta.bundle = bundle; // keep the first tagger's id
   }
   for (let k = 0; k < e.n; k++) setBit(e, k);
   await saveMeta(e);
@@ -524,7 +533,7 @@ function onManifestReq(from, h) {
   if (!e) return sendError(from, h.hash, null, 'unknown');
   const payload = new Uint8Array(e.n * 32);
   e.meta.chunks.forEach((hex, i) => fromHex(hex, payload, i * 32));
-  sendMsg(from, OP.MANIFEST, { hash: e.hash, size: e.meta.size, name: e.meta.name, type: e.meta.type }, payload);
+  sendMsg(from, OP.MANIFEST, { hash: e.hash, size: e.meta.size, name: e.meta.name, type: e.meta.type, bundle: e.meta.bundle ?? null }, payload);
 }
 
 async function onManifest(from, h, payload) {
@@ -540,11 +549,13 @@ async function onManifest(from, h, payload) {
   const chunks = [];
   for (let i = 0; i < payload.length; i += 32) chunks.push(toHex(payload.subarray(i, i + 32)));
   const str = (v) => (typeof v === 'string' ? v.slice(0, 1024) : null);
+  const bundle = typeof h.bundle === 'string' && h.bundle.length <= 128 ? h.bundle : null;
   const e = newEntry(h.hash, {
     size: h.size,
     name: pending.get(h.hash)?.name ?? str(h.name),
     type: str(h.type),
     added: Date.now(),
+    bundle,
     chunks,
   });
   // Chunks we already hold for other blobs (or from an earlier, forgotten attempt) count.

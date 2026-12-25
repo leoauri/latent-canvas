@@ -52,17 +52,42 @@ export function assetOf(dataTransfer) {
 export const assetKind = (a) =>
   a?.type === LATENT_TYPE ? 'clip' : a?.name && MODEL_FILE_RE.test(a.name) ? 'model' : null;
 
-/** The model an asset file belongs to: the complete files sharing its name's stem (decode.onnx -> decode.*). */
+/**
+ * The model an asset file belongs to: the complete files sharing its name's stem (decode.onnx ->
+ * decode.*). When the dragged file was stored as part of a model bundle (blobs.put's `bundle`
+ * option, set by attachModel), siblings are taken from that bundle only — so two models that share
+ * the conventional filenames don't get mixed into one chimeric model. Files without a bundle tag
+ * (or a name no tagged sibling has) fall back to the dragged file's own `added` timestamp: the
+ * sibling stored closest to it wins, which is robust to peer fetches resetting `added` per blob.
+ * The dragged hash always wins its own name.
+ */
 export async function modelFilesFor(hash) {
   const idx = blobs.index.value;
-  const name = idx[hash]?.name;
+  const dragged = idx[hash];
+  const name = dragged?.name;
   if (!name || !MODEL_FILE_RE.test(name)) throw new Error('not a model file');
   const stem = name.replace(MODEL_FILE_RE, '');
+  const bundle = dragged.bundle ?? null;
+  const at = dragged.added ?? 0;
+  const isSibling = (e) =>
+    e.complete && e.name && MODEL_FILE_RE.test(e.name) && e.name.replace(MODEL_FILE_RE, '') === stem;
   const byName = new Map();
+  // Prefer the dragged file's own model bundle: its files were stored together, so each name
+  // resolves to one blob. (At most one entry per name per bundle, so the last one wins is fine.)
+  const bundleResolved = new Set();
+  if (bundle) for (const [h, e] of Object.entries(idx)) if (e.bundle === bundle && isSibling(e)) {
+    byName.set(e.name, { h, e });
+    bundleResolved.add(e.name);
+  }
+  // Names without a bundle match (untagged blobs, or a name only another model has) fall back to
+  // added-closeness to the dragged entry. Models land as a batch, so a sibling of the same model
+  // is closest in `added`; a peer-fetched file (which resets `added`) can't outrun a same-model
+  // sibling via a newer local stamp. The dragged hash always wins its own name.
   for (const [h, e] of Object.entries(idx)) {
-    if (!e.complete || !e.name || !MODEL_FILE_RE.test(e.name) || e.name.replace(MODEL_FILE_RE, '') !== stem) continue;
+    if (!isSibling(e) || bundleResolved.has(e.name)) continue;
     const prev = byName.get(e.name);
-    if (!prev || h === hash || (prev.h !== hash && e.added > prev.e.added)) byName.set(e.name, { h, e });
+    if (!prev || h === hash || (prev.h !== hash && Math.abs(e.added - at) < Math.abs(prev.e.added - at)))
+      byName.set(e.name, { h, e });
   }
   const files = new Map();
   for (const [n, { h }] of byName) files.set(n, await blobs.get(h));
