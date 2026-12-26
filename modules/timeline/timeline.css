@@ -1,0 +1,15 @@
+.timeline-layer {
+  --timeline-playhead: #ff5a36;
+  position: absolute;
+  inset: 0;
+}
+.timeline-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  background: var(--timeline-playhead);
+  will-change: transform;
+}
+.timeline-cue { opacity: 0.3; }

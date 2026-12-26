@@ -1,0 +1,5 @@
+.clips-peer {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px dashed; /* right around the clip */
+}

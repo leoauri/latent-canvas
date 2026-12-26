@@ -1,0 +1,78 @@
+// The transport: where playback starts (the cue), whether it runs, and where it is. Per page, not shared.
+//
+// Playback is anchored once to the audio clock (`run`), and everything that plays along the timeline takes
+// its times from there, so it all lines up. What produces sound does it like this:
+//
+//   const stop = effect(() => {
+//     const r = run.value;               // a new object on every start and seek, null when stopped
+//     if (!r) return;
+//     const timer = setInterval(() => { … position(r) … emit(id, { start: frameAt(t, r), … }) }, 5);
+//     return () => { clearInterval(timer); emit(id, { kind: 'flush', voices }) };   // cut off by a stop or seek
+//   });
+import { batch, computed, effect } from '@preact/signals';
+import { persist } from '@live/runtime';
+import * as db from '../../lib/db.js';
+import { audioContext } from '../../lib/audio.js';
+import { outputDelay } from '../../lib/audioIO.js';
+import { engineOn } from '../../lib/engine.js';
+
+/** Where playback starts, seconds. */
+export const cue = persist('timeline.cue', 0);
+/** Playback in progress: at context time `at` (seconds) it was at `t0`. Null when stopped. */
+export const run = persist('timeline.run', null); // { ctx, at, t0 }
+export const playing = computed(() => run.value !== null);
+/** What is heard now, seconds (the cue when stopped). For drawing: it changes once a frame. */
+export const time = persist('timeline.time', 0);
+/** Whether the view pages along when the playhead leaves it. */
+export const follow = persist('timeline.follow', true);
+
+/** Where playback is being scheduled, seconds: a little ahead of `time`, which is what is heard. */
+export const position = (r = run.peek()) => (r ? r.t0 + r.ctx.currentTime - r.at : cue.peek());
+/** The context frame at which timeline time `t` is scheduled in run `r`. */
+export const frameAt = (t, r = run.peek()) => Math.round((r.at + t - r.t0) * r.ctx.sampleRate);
+
+function heard(r) {
+  if (r.ctx.state !== 'running') return r.t0;
+  const ts = r.ctx.getOutputTimestamp?.();
+  const out = ts?.performanceTime ? ts.contextTime + (performance.now() - ts.performanceTime) / 1000 : r.ctx.currentTime - (r.ctx.outputLatency || 0);
+  return Math.max(r.t0, r.t0 + out - r.at - outputDelay());
+}
+
+function startAt(t) {
+  const ctx = audioContext();
+  ctx.resume(); // not awaited: until a user gesture allows it, the audio clock (and playback) stands still
+  run.value = { ctx, at: ctx.currentTime, t0: t };
+}
+/** Plays from the cue. Does nothing while the engine is off. */
+export function play() {
+  if (engineOn.peek()) startAt(cue.peek());
+}
+/** Stops, and returns to the cue. */
+export const stop = () => void (run.value = null);
+export const toggle = () => (run.peek() ? stop() : play());
+/** Places the cue; while playing, playback goes on from there. */
+export function seek(t) {
+  batch(() => {
+    cue.value = t;
+    if (run.peek()) startAt(t);
+  });
+}
+
+const offs = [
+  db.sync(cue, 'timeline.cue', { hydrate: (t) => (Number.isFinite(t) ? t : 0) }),
+  db.sync(follow, 'timeline.follow', { hydrate: (v) => v !== false }),
+  effect(() => {
+    if (!engineOn.value) stop();
+  }),
+  effect(() => {
+    const r = run.value;
+    if (!r) return void (time.value = cue.value);
+    time.value = heard(r);
+    let frame = requestAnimationFrame(function tick() {
+      time.value = heard(r);
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }),
+];
+export const dispose = () => offs.forEach((off) => off());
