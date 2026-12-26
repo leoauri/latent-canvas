@@ -97,6 +97,24 @@ async function main() {
   if (!lost.gone || !/wake/.test(lost.error) || !lost.right) fail('a controller that goes, and one that does not answer', lost);
   step('one that goes is gone, one that does not answer says so, and can be tried again');
 
+  const stuck = await run(`
+    const [device] = joycons;
+    const event = (type) => navigator.hid.dispatchEvent(Object.assign(new Event(type), { device }));
+    event('disconnect');
+    device.stuck = 2;
+    event('connect');
+    const missing = (await until(() => J.controller('left'))).missing;
+    event('disconnect');
+    device.stuck = Infinity;
+    event('connect');
+    const error = (await until(() => J.controllers.value.find((c) => c.side === 'left' && c.status.value.state === 'error'))).status.value.message;
+    device.stuck = 0;
+    await until(() => [...document.querySelectorAll('[data-window-kind=joycon] button')].find((b) => b.textContent === 'Try again')).then((b) => b.click());
+    await until(() => J.controller('left')?.state.value);
+    return { missing, error };`);
+  if (stuck.missing.length || !/stuck \(Failed to write the report\)/.test(stuck.error)) fail('a stalled link', stuck);
+  step('writes that fail are tried again, and a link that stays stuck says so');
+
   const removed = await run(`
     await tool('remove_module', { id: 'joycon' });
     await tool('apply_changes', { label: 'remove' });

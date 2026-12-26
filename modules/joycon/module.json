@@ -1,5 +1,5 @@
 {
   "name": "Joy-Cons",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Nintendo Switch Joy-Cons as live input: buttons, stick, gyro and accelerometer of every connected controller, for other code to use. Connects over Bluetooth, only in Chromium browsers on a computer (Chrome, Opera, Edge)."
 }

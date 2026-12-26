@@ -88,17 +88,32 @@ class Controller {
     this.state.value = null;
   }
 
-  /** Sends a command; resolves to the answer, or null if there is none or it is refused. Answers get lost, so it asks again. */
+  /**
+   * Sends a command; resolves to the answer, or null if there is none or it is refused. Answers get lost, and
+   * the Bluetooth link can stall for seconds after pairing, so it asks again. Throws if nothing could be sent.
+   */
   async command(id, args = []) {
+    let sent = false, failure;
     for (let attempt = 0; attempt < 3 && !this.stopped; attempt++) {
+      let timer;
       const reply = new Promise((resolve) => {
-        const timer = setTimeout(() => this.pending?.done(null), 500);
         const done = (d) => (clearTimeout(timer), (this.pending = null), resolve(d));
         this.pending = { id, args, done };
       });
-      await this.device.sendReport(0x01, commandData(this.packet++, id, args)).catch((e) => (this.pending?.done(null), Promise.reject(e)));
+      const { done } = this.pending;
+      try {
+        await this.device.sendReport(0x01, commandData(this.packet++, id, args));
+        sent = true;
+      } catch (e) {
+        failure = e;
+      }
+      // Counted from here: on a stalled link the sending alone takes seconds. After a failure, a pause.
+      if (this.pending?.done === done) timer = setTimeout(() => done(null), 500);
       const d = await reply;
       if (d) return accepted(d) ? d : null;
+    }
+    if (!sent && failure && !this.stopped) {
+      throw new Error(`its Bluetooth connection is stuck (${String(failure.message || failure).replace(/\.$/, '')}). Hold it close to the computer, press a button on it, and try again. If that doesn't help, charge it or pair it again.`);
     }
     return null;
   }

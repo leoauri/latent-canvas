@@ -20,14 +20,15 @@ export function report({ left, x = 2048, y = 2048, buttons = [0, 0, 0], accel = 
 
 /**
  * Runs in a page: puts two such controllers behind navigator.hid. The user "chooses" them one by one;
- * window.joycons are the devices, with `silent` (answers nothing, sends nothing) and `opens`.
+ * window.joycons are the devices, with `silent` (answers nothing, sends nothing), `stuck`
+ * (how many of the next writes fail) and `opens`.
  */
 export function fakeHid({ memory, reports }) {
   const from = (hex) => hex.match(/../g).map((h) => parseInt(h, 16));
   class Device extends EventTarget {
     constructor(side, productId) {
       super();
-      Object.assign(this, { side, productId, vendorId: 0x057e, productName: 'fake', opened: false, silent: false, lose: 1, opens: 0, listeners: new Set() });
+      Object.assign(this, { side, productId, vendorId: 0x057e, productName: 'fake', opened: false, silent: false, stuck: 0, lose: 1, opens: 0, listeners: new Set() });
     }
     get listening() { return this.listeners.size; }
     addEventListener(type, fn) { this.listeners.add(fn); super.addEventListener(type, fn); }
@@ -41,6 +42,10 @@ export function fakeHid({ memory, reports }) {
     }
     async sendReport(id, data) {
       if (!this.opened) throw new Error('not open');
+      if (this.stuck > 0) {
+        this.stuck--;
+        throw new Error('Failed to write the report.');
+      }
       const command = data[9], args = [...data.slice(10)];
       if (this.silent || this.lose-- > 0) return; // the first answer gets lost
       let body = [], ack = 0x80;
