@@ -24,9 +24,16 @@ test('nothing answered: usual values, and it says what is missing', async () => 
   assert.equal(cal.missing.length, 5);
   const s = decodeReport(report({ left: true, x: 3072, y: 1024, accel: [4096, -2048, 0], gyro: [13371, 0, -13371] }), cal, true);
   near([s.stick.x, s.stick.y], [0.5, -0.5]);
-  assert.equal(s.samples.length, 3);
-  near(s.samples[2].accel, [1, -0.5, 0]);
-  near(s.samples[2].gyro, [936, 0, -936]);
+  near(s.samples.at(-1).accel, [1, -0.5, 0]);
+  near(s.samples.at(-1).gyro, [936, 0, -936]);
+});
+
+test('motion samples: oldest first, without the third, whose gyro has no high bytes', async () => {
+  const cal = await readCalibration(async () => null, true);
+  const { samples } = decodeReport(report({ left: true, accel: [4096, 0, 0], gyro: [-13371, 0, 0], before: { accel: [2048, 0, 0], gyro: [-6685, 0, 0] } }), cal, true);
+  assert.equal(samples.length, 2);
+  near(samples.map((s) => s.accel[0]), [0.5, 1]);
+  near(samples.map((s) => s.gyro[0]), [-468, -936], 0.1);
 });
 
 test('the stick falls back to the factory range, of its own side', async () => {

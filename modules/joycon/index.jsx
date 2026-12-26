@@ -149,7 +149,7 @@ function Pill() {
 const PROMPT = `# Joy-Cons (module joycon)
 The page reads Nintendo Joy-Cons: import { controller, controllers, onReport } from 'modules/joycon/controllers.js' (use the relative path).
 - controller('left' | 'right') is the first live one of that side, or null; controllers.value lists all. Reactive.
-- c.state.value is its latest report, null when there is none: { buttons: { a: true } (only pressed ones: a b x y r zr plus home / up down left right l zl minus capture, and sl sr stick on both), stick: { x, y } (-1..1), gyro: [x, y, z] (°/s), accel: [x, y, z] (g, gravity included), accelFromRest (g; null until measured at rest), samples (the report's 3 motion samples, oldest first), battery (0..4), time }.
+- c.state.value is its latest report, null when there is none: { buttons: { a: true } (only pressed ones: a b x y r zr plus home / up down left right l zl minus capture, and sl sr stick on both), stick: { x, y } (-1..1), gyro: [x, y, z] (°/s), accel: [x, y, z] (g, gravity included), accelFromRest (g; null until measured at rest), samples (the report's 2 newest motion samples, oldest first), battery (0..4), time }.
 - onReport((state, c) => …) gets every report, about 60 a second per controller; it returns the function that stops it, for dispose(). Use it for sound and gestures: components reading state.value render on every report.
 - Controllers are this page's own, not shared. To let peers see an effect, share the effect, at a lower rate.
 - A controller that goes away is an event (controller() turns null), not a zero. Many are copies with biased sensors: don't derive tilt from accel without checking c.rest.value.g is near 1.

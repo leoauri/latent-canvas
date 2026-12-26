@@ -54,7 +54,7 @@ async function main() {
     await new Promise((r) => setTimeout(r, 100));
     return { ids: [l.id, r.id], missing: [l.missing, r.missing].flat(), left: l.state.value, right: r.state.value, stopped: n === at, pill: document.querySelector('.joycon-pill').textContent };`);
   if (got.ids.join() !== 'left-000011,right-000022' || got.missing.length || !got.stopped || got.pill !== 'Joy-Cons 2') fail('connecting', got);
-  if (Math.abs(got.left.stick.x - 0.5) > 0.01 || !got.left.buttons.up || !got.right.buttons.a || got.left.samples.length !== 3 || got.left.accelFromRest) fail('the reports', got);
+  if (Math.abs(got.left.stick.x - 0.5) > 0.01 || !got.left.buttons.up || !got.right.buttons.a || got.left.samples.length !== 2 || got.left.accelFromRest) fail('the reports', got);
   step('two controllers connected from the window');
 
   await rig('A', 'click', '[data-joycon="left-000011"] button:text("Measure at rest")');

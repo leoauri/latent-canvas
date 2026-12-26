@@ -7,14 +7,18 @@ export const MEMORY = {
 const bytes = (hex) => Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16));
 export const reader = (memory) => async (address, size) => (memory[`${address.toString(16)}/${size}`] ? bytes(memory[`${address.toString(16)}/${size}`]) : null);
 
-/** The data of an input report 0x30, from raw values. */
-export function report({ left, x = 2048, y = 2048, buttons = [0, 0, 0], accel = [0, 0, 0], gyro = [0, 0, 0] }) {
+/**
+ * The data of an input report 0x30, from raw values. It holds three motion samples, newest first: `before` is the
+ * second one's { accel, gyro } if it differs. The third one's gyro comes without its high bytes, as copies send it.
+ */
+export function report({ left, x = 2048, y = 2048, buttons = [0, 0, 0], accel = [0, 0, 0], gyro = [0, 0, 0], before = {} }) {
   const d = new Uint8Array(48);
   d[1] = 0x80;
   d.set(buttons, 2);
   d.set([x & 255, (x >> 8) | ((y & 15) << 4), y >> 4], left ? 5 : 8);
-  const motion = [...accel, ...gyro].flatMap((v) => [v & 255, (v >> 8) & 255]);
-  for (const at of [12, 24, 36]) d.set(motion, at);
+  const older = { accel, gyro, ...before };
+  const samples = [{ accel, gyro }, older, { ...older, gyro: older.gyro.map((v) => v & 255) }];
+  samples.forEach((s, i) => d.set([...s.accel, ...s.gyro].flatMap((v) => [v & 255, (v >> 8) & 255]), 12 + i * 12));
   return d;
 }
 

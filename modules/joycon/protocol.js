@@ -63,7 +63,7 @@ export async function readCalibration(read, left) {
   };
 }
 
-/** Input report 0x30: { buttons, stick: { x, y }, battery, charging, samples }. Its three motion samples are about 5 ms apart, oldest first. */
+/** Input report 0x30: { buttons, stick: { x, y }, battery, charging, samples }. Its two motion samples are oldest first. */
 export function decodeReport(d, cal, left) {
   const buttons = {};
   BUTTONS.forEach((names, i) => names.forEach((name, bit) => name && (d[2 + i] >> bit) & 1 && (buttons[name] = true)));
@@ -72,7 +72,8 @@ export function decodeReport(d, cal, left) {
     const off = v - center[i];
     return Math.abs(off) < deadzone ? 0 : clamp(off / (off > 0 ? max[i] : min[i]));
   });
-  const samples = [12, 24, 36].map((at) => ({
+  // Reports hold three, newest first. The third is left out: copies send its gyro without the high bytes.
+  const samples = [24, 12].map((at) => ({
     accel: [0, 1, 2].map((i) => i16(d, at + i * 2) * cal.accelScale[i]),
     gyro: [0, 1, 2].map((i) => (i16(d, at + 6 + i * 2) - cal.gyroOffset[i]) * cal.gyroScale[i]),
   }));
