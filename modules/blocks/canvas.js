@@ -1,7 +1,7 @@
 // The patch on the canvas: drawing, moving and wiring blocks, and drops.
 import { signal } from '@preact/signals';
 import { toScreen } from '../../app/canvas/view.js';
-import { blocks, wires, updateBlock, removeBlock, blockById, setWire, endOf, parts } from './store.js';
+import { blocks, wires, updateBlock, removeBlock, blockById, setWire, scaleOf, endOf, parts } from './store.js';
 import { blockKinds, kindOf, sizeOf, portsOf, portOf, levelAt, fits } from './kinds.js';
 
 const CABLES = { control: ['200,200,215', 1.5], vector: ['110,170,255', 4], latents: ['110,170,255', 4], audio: ['255,190,80', 2] }; // color, width
@@ -10,20 +10,26 @@ const REACH = 14;
 const dragging = signal(null); // { from: "<block>:<port>", x, y }
 const focused = signal(null); // the block under the mouse, or pressed last: it shows its ×
 
-const place = (b, port) => ({ ...port, id: endOf(b.id, port.name), x: b.x + port.x, y: b.y + port.y });
+const place = (b, port) => ({ ...port, id: endOf(b.id, port.name), x: b.x + port.x * scaleOf(b), y: b.y + port.y * scaleOf(b), scale: scaleOf(b) });
 const allPorts = () => blocks.value.flatMap((b) => portsOf(b).map((p) => place(b, p)));
 const portAt = (p, ok = () => true) => {
   const dist = (q) => Math.hypot(q.x - p.x, q.y - p.y);
-  return allPorts().filter((q) => dist(q) <= REACH && ok(q)).sort((a, b) => dist(a) - dist(b))[0];
+  return allPorts().filter((q) => dist(q) <= REACH * q.scale && ok(q)).sort((a, b) => dist(a) - dist(b))[0];
 };
-const rectOf = (b) => ({ x: b.x, y: b.y, ...sizeOf(b) });
+const rectOf = (b) => {
+  const { w, h } = sizeOf(b), s = scaleOf(b);
+  return { x: b.x, y: b.y, w: w * s, h: h * s };
+};
 export const bounds = () => blocks.value.map(rectOf);
 const blockAt = (p) => blocks.value.findLast((b) => {
   const { x, y, w, h } = rectOf(b);
   return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h;
 });
-const inside = (b, p) => ({ ...p, x: p.x - b.x, y: p.y - b.y });
-const onClose = (b, p) => focused.peek() === b.id && Math.hypot(p.x - b.x - sizeOf(b).w + 12, p.y - b.y - 12) <= 9;
+const inside = (b, p) => ({ ...p, x: (p.x - b.x) / scaleOf(b), y: (p.y - b.y) / scaleOf(b) });
+const onClose = (b, p) => {
+  const q = inside(b, p);
+  return focused.peek() === b.id && Math.hypot(q.x - sizeOf(b).w + 12, q.y - 12) <= 9;
+};
 
 function dragWire(from, p) {
   dragging.value = { from, x: p.x, y: p.y };
@@ -77,21 +83,21 @@ export async function onDrop(drop, p) {
 // ---- drawing ---------------------------------------------------------------------------------
 
 function dot(ctx, port, level) {
-  const { x, y } = port, [color] = styleOf(port);
+  const { x, y, scale } = port, [color] = styleOf(port);
   ctx.fillStyle = `rgba(${color},${0.15 + 0.85 * level})`;
   ctx.strokeStyle = `rgba(${color},0.7)`;
-  ctx.lineWidth = 1;
+  ctx.lineWidth = scale;
   ctx.beginPath();
-  ctx.arc(x, y, 6, 0, Math.PI * 2);
+  ctx.arc(x, y, 6 * scale, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 }
 
 function cable(ctx, a, b) {
-  const bend = Math.min(80, Math.max(20, Math.abs(b.y - a.y) / 2));
+  const bend = Math.min(80 * a.scale, Math.max(20 * a.scale, Math.abs(b.y - a.y) / 2));
   const [color, width] = styleOf(a);
   ctx.strokeStyle = `rgba(${color},0.8)`;
-  ctx.lineWidth = width;
+  ctx.lineWidth = width * a.scale;
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
   ctx.bezierCurveTo(a.x, a.y + bend, b.x, b.y - bend, b.x, b.y);
@@ -102,6 +108,8 @@ function drawBlock(ctx, b) {
   const { w, h } = sizeOf(b), kind = kindOf(b);
   ctx.save();
   ctx.translate(b.x, b.y);
+  ctx.scale(scaleOf(b), scaleOf(b));
+  ctx.lineWidth = 1;
   ctx.fillStyle = '#202025';
   ctx.strokeStyle = '#55555f';
   ctx.beginPath();

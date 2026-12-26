@@ -27,7 +27,7 @@ const PRELUDE = `
   const client = (x, y) => { const r = surface.getBoundingClientRect(), [sx, sy] = V.toScreen(x, y); return [r.left + sx, r.top + sy]; };
   const drag = (a, b) => { pointer('move', client(...a)); pointer('down', client(...a)); pointer('move', client(...b)); pointer('up', client(...b)); };
   const of = (kind, side) => B.blocks.value.find((b) => b.kind === kind && (!side || b.side === side));
-  const at = (b, port) => { const p = K.portOf(b, port); return [b.x + p.x, b.y + p.y]; };
+  const at = (b, port) => { const p = K.portOf(b, port), s = b.scale ?? 1; return [b.x + p.x * s, b.y + p.y * s]; };
   const wire = (a, out, b, input) => drag(at(a, out), at(b, input));
 `;
 async function run(tab, body) {
@@ -67,10 +67,17 @@ async function main() {
     const canvas = L('app/canvas/items.js').canvasItems().find((i) => i.id === 'blocks');
     const drops = [await canvas.onDrop({ files: [{ name: 'other' }], asset: null }, { x: 80, y: 220 }), await canvas.onDrop({ files: [{ name: 'mine' }], asset: null }, { x: 80, y: 220 }), globalThis.dropped];
     await sleep(100); // drawn
+    // Added at another zoom: the usual size on the screen, and its port where it is drawn
+    V.view.value = { x: 0, y: 0, zoom: 0.1 };
+    const far = B.addBlock('test-shout', { x: 3000, y: 2000 });
+    wire(word, 'out', far, 'in'); // from a block that is a speck now
+    const scaled = [canvas.bounds().at(-1).w * 0.1, B.wires.value[far.id + ':in'] === word.id + ':out'].map(String).join();
+    B.removeBlock(far.id);
+    V.view.value = { x: 0, y: 0, zoom: 1 };
     [word, shout].forEach((b) => B.removeBlock(b.id));
     offs.forEach((off) => off());
-    return [refused, v, drops, B.blocks.value.length, Object.keys(B.wires.value).length];`);
-  if (JSON.stringify(byItself) !== '[0,"HEY",[false,true,"test-shout"],0,0]') fail('blocks by itself', byItself);
+    return [refused, v, drops, scaled, B.blocks.value.length, Object.keys(B.wires.value).length];`);
+  if (JSON.stringify(byItself) !== '[0,"HEY",[false,true,"test-shout"],"60,true",0,0]') fail('blocks by itself', byItself);
   const more = [];
   for (const id of ['joycon-blocks', 'clips-blocks']) more.push(await run('A', `${add(id)} return [...vfs.modules.keys()].sort().join();`));
   if (more.join(' ') !== 'blocks,joycon,joycon-blocks blocks,clips,clips-blocks,joycon,joycon-blocks,timeline') fail('the joining modules bring what they join', more);
@@ -166,7 +173,7 @@ async function main() {
     drag([pack.x + 200, pack.y + 40], [pack.x + 210, pack.y + 60]);
     const moved = [of('pack').x - was[0], of('pack').y - was[1]].map(Math.round);
     const off = K.blockKinds.add('test-map', { label: 'Map', about: '', size: () => ({ w: 100, h: 60 }), ports: () => [{ name: 'in', type: 'vector', x: 50, y: 14 }, { name: 'out', out: true, type: 'vector', x: 50, y: 46 }], value: (b) => K.valueAt(b.id, 'in')?.map((v) => -v) ?? null });
-    const map = B.addBlock('test-map', { x: 60, y: 420 });
+    const map = B.addBlock('test-map', { x: 60, y: 420, scale: 1 });
     B.setWire(map.id + ':in', of('gain').id + ':out');
     B.setWire(of('switch').id + ':in', map.id + ':out');
     const mapped = K.valueAt(of('model').id, 'in');

@@ -6,7 +6,7 @@ import { engineOn } from '../../../lib/engine.js';
 import { openModel, closeModel, runModel, runtimes, storeModel } from '../../../lib/models.js';
 import { connect, emit } from '../../../lib/streams.js';
 import { persist } from '@live/runtime';
-import { blockById, addBlock, updateBlock } from '../store.js';
+import { blockById, addBlock, updateBlock, newScale } from '../store.js';
 import { blockKinds, valueAt, streamsAt } from '../kinds.js';
 import { isModelFile, modelFilesFor } from '../../../app/assetDrag.js';
 import { act } from '../../../net/shared.js';
@@ -87,7 +87,7 @@ async function onDrop({ files, asset }, p, b) {
   const found = asset ? await modelFilesFor(asset.hash) : { files: new Map(files.filter((f) => isModelFile(f.name)).map((f) => [f.name, f])) };
   const model = await storeModel(found.files, found.name);
   if (b?.kind === 'model') act('set model', () => updateBlock(b.id, { model }));
-  else addBlock('model', { x: p.x - 100, y: p.y - 50, model });
+  else addBlock('model', { x: p.x - 100 * newScale(), y: p.y - 50 * newScale(), model });
   return true;
 }
 

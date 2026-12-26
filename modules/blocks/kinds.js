@@ -10,7 +10,7 @@
 //   label, about      for the Blocks window. order: its place there
 //   variants          instead of one entry there: [{ label, settings }]
 //   settings          what a new block starts with. They are fields of the block, shared
-//   size(b)           { w, h } in world units
+//   size(b)           { w, h }, px at the zoom the block was added at (it scales with the canvas)
 //   ports(b)          [{ name, type, x, y (in the block), out?, takes? }]. An input takes its own type, or
 //                     those in `takes`
 //   value(b, port)    what an output carries now, or null while there is nothing. Reactive

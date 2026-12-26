@@ -4,6 +4,9 @@
 //   const off = addCanvasItem('notes', { draw, bounds, onPointerDown });   export const dispose = off;
 //
 // Every field is optional. World coordinates are view.js's; `p` is { x, y (world), sx, sy (screen px) }.
+// Something new gets its usual size on the screen at the current zoom, and scales with the canvas from then on: keep
+// its scale, 1 / view.peek().zoom (world units per px), with it. A fixed world size is a speck or a wall at other zooms.
+//
 //   order             lower is further back (default 0)
 //   draw(ctx, view, { w, h })
 //                     draws in CSS px on the shared canvas. It runs again whenever a signal it read

@@ -35,6 +35,13 @@ the other modules here. So:
 A module that only joins two others (`joycon-blocks`, `clips-blocks`) is a shortcut, for a combination that is wanted again and
 again. It is separate, it may require both, and it uses only hooks that any other code could use too.
 
+## Things on the canvas
+
+What is added to the canvas has its usual size on the screen at the zoom it is added at, and scales with the canvas from then on:
+the canvas zooms from 0.01 to 500, and a fixed size in world units would be a speck or fill the view. So keep a size or a scale
+(`1 / view.peek().zoom`, world units per px) with each thing, shared like its place, and multiply everything about it by that: line
+widths, spacing, how near a press has to be. Clips (`h`), blocks and fulldim (`scale`) do.
+
 ## Adding without editing
 
 Prefer the places made for it, so that modules don't conflict with each other or with a session's own code:

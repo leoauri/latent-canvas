@@ -6,7 +6,7 @@ import { addPill } from '../../ui/pills.jsx';
 import { registerWindowKind, FloatingWindow } from '../../ui/FloatingWindow.jsx';
 import { toggleWindow, findWindow } from '../../ui/windows.js';
 import { registerExtension } from '../../chat/extensions.js';
-import { blocks, addBlock } from './store.js';
+import { blocks, addBlock, newScale } from './store.js';
 import { blockKinds, kindOf } from './kinds.js';
 import { draw, bounds, cursor, onPointerDown, onDrop } from './canvas.js';
 import './kinds/values.js';
@@ -40,8 +40,8 @@ function add(kind, settings) {
   const canvas = document.querySelector('.canvas-surface');
   const [x, y] = toWorld((canvas?.clientWidth ?? 800) / 2, (canvas?.clientHeight ?? 600) / 3, view.peek());
   const b = { ...structuredClone(kind.settings ?? {}), ...settings, kind: kind.id };
-  const { w, h } = kind.size(b), step = (blocks.peek().length % 8) * 24; // so that several in a row don't hide each other
-  addBlock(kind.id, { ...b, x: x - w / 2 + step, y: y - h / 2 + step });
+  const { w, h } = kind.size(b), s = newScale(), step = (blocks.peek().length % 8) * 24; // so that several in a row don't hide each other
+  addBlock(kind.id, { ...b, x: x + (step - w / 2) * s, y: y + (step - h / 2) * s });
 }
 
 const Body = () => (
@@ -66,7 +66,7 @@ const Pill = () => (
 
 const PROMPT = `# Blocks (module blocks)
 A patch on the canvas, shared with everyone in the session: blocks wired together.
-- modules/blocks/store.js: blocks (signal) of { id, kind, x, y, …settings }, wires (signal: "<block id>:<input>" -> "<block id>:<output>"); addBlock(kind, { x, y, …settings }), updateBlock(id, patch), removeBlock(id), setWire(to, from).
+- modules/blocks/store.js: blocks (signal) of { id, kind, x, y, …settings }, wires (signal: "<block id>:<input>" -> "<block id>:<output>"); addBlock(kind, { x, y, …settings }) (at its usual size on the screen for the current zoom), updateBlock(id, patch), removeBlock(id), setWire(to, from).
 - modules/blocks/kinds.js: valueAt(id, port) is what a port carries now (reactive), fits(from, to) whether a wire is allowed, neededAfter(id, port, 'dim' | 'rate') what the blocks after an output need (a model's channels, its vectors per second).
 - Kinds that come with it: pack ({ channels }: control inputs 0…, vector output out), gain ({ gain }: in, out), switch ({ on }: in, toggle, out), model ({ model: ModelRef }, a decoder: in takes a vector or latents, out is audio), speakers (in: audio).
 - joycon-blocks and clips-blocks (add_module) bring more, ready-made. To wire up anything else, write a kind of block in the session's own code whose value() reads that module's signal, or whose streams() names its stream. A mapping that belongs to a certain model or setup is a kind of block in the session's own code.
