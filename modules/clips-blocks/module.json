@@ -1,0 +1,6 @@
+{
+  "name": "Timeline block",
+  "version": "1.0",
+  "description": "The timeline as a block: records what is wired to it into clips, and sends the clips on to what it is wired to. Joins the Blocks and Clips modules.",
+  "requires": ["blocks", "timeline", "clips"]
+}
