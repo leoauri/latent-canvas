@@ -15,9 +15,12 @@ connect('clips', runModel('dec'));    // an open, ready decoder: lib/models.js
 connect('dec', openOutput());         // lib/audioIO.js
 ```
 
+**Anything can be recorded into clips**: `record.js` takes a function that returns the vector there is now. When to record, from
+what and at which rate is for the session to say.
+
 - `store.js`: the clips and what changes them. The document has a clip's place and the hash of its vectors
   (state key `clips`), the asset store the vectors. A clip being recorded has `recording` set until it is done.
 - `draw.js`, `gestures.js`, `assets.js`: drawing, presses, files.
 
 Unlike in the old base (git tag `pre-modules`) a clip is on no layer, and dropped audio files go to the assets:
-recording and encoding need models, which this module doesn't choose.
+encoding needs a model, which this module doesn't choose.

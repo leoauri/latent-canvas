@@ -1,5 +1,5 @@
 {
   "name": "Blocks",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Blocks and wires on the canvas, shared with everyone in the session: a way to put things together by hand. Comes with packing channels into a vector, gain, a switch, decoder models and the speakers; other modules and the session's own code add more kinds of block."
 }

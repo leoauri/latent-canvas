@@ -21,6 +21,7 @@
 //   cursor(b, p)      the CSS cursor there, or nothing for a hand
 //   onDrop(drop, p, b) files or an asset dropped at p (world), on block b or none; as a canvas item's onDrop
 //   rate(b, port)     how many vectors per second an input takes, if it has a rate, for what records or sends to it
+//   dim(b, port)      how many channels an input takes, if only one number will do, for what makes vectors for it
 //   start(id)         runs while the block exists; returns the function that stops it, also for a reload
 //   removed(id)       the block is gone
 //
@@ -65,6 +66,26 @@ export const streamsAt = (id, port) => follow(id, port, (k, b, out) => k.streams
 /** How bright a port is, 0..1. Reactive. */
 export const levelAt = (id, port) => follow(id, port, (k, b, out) => k.level?.(b, out) ?? glow(k.value?.(b, out)), 0);
 export const glow = (v) => (v == null ? 0 : Math.sqrt(Math.min(1, Math.max(0, ...[v].flat().map(Math.abs)))));
+
+/**
+ * What the blocks after an output need: 'dim' (channels) or 'rate' (vectors per second), or null if none says. Blocks
+ * without an opinion (a gain, say) are looked through. Reactive. For what makes or records vectors.
+ */
+export function neededAfter(id, port, what, seen = new Set()) {
+  if (seen.has(id)) return null;
+  seen.add(id);
+  for (const [input, output] of Object.entries(wires.value)) {
+    if (output !== endOf(id, port)) continue;
+    const [to, name] = parts(input), b = blockById(to);
+    const need = kindOf(b)?.[what]?.(b, name);
+    if (need) return need;
+    for (const p of portsOf(b)) {
+      const further = p.out && (p.type === 'vector' || p.type === 'latents') && neededAfter(to, p.name, what, seen);
+      if (further) return further;
+    }
+  }
+  return null;
+}
 
 /** Whether output `from` may be wired to input `to`: the types fit, and it closes no circle. */
 export function fits(from, to) {

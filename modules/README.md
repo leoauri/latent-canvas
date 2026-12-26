@@ -13,11 +13,27 @@ modules/<id>/
 ```
 
 - `description` is what people and agents choose by: say what it does for them, and what it needs.
-- `requires`: modules that have to be there too. They are added along with it.
+- `requires`: modules that have to be there too. They are added along with it. Only for what makes no sense without them
+  (see below).
 - `local`: only changes the page of whoever adds it (a view, a tool). It is never published to the session.
 
 In a session the files are at `modules/<id>/…` of the live root, so base files are imported as
 `../../net/shared.js`. `index` is loaded by itself; nothing has to import it.
+
+## Hooks, not wiring
+
+A module does its own thing and leaves open what it is connected to. Someone may want something quite different with it, without
+the other modules here. So:
+
+- Need only the base. `requires` is for the really obvious (clips lie on a timeline), never for being heard or being useful.
+- Offer hooks where things could be connected: signals to read (`activeVector` of fulldim), functions to call (`goTo`, `record`
+  of clips), streams (`clips`), a registry where others say what they need (`widths` of fulldim).
+- Don't ask the user in the interface what only the wiring knows, such as a model's number of dimensions: make it a hook.
+- Say what the hooks are in the README and in the prompt (`registerExtension`), and that nothing is connected yet. The agent
+  writes the wiring in the session's own code, for what the user is after.
+
+A module that only joins two others (`joycon-blocks`, `clips-blocks`) is a shortcut, for a combination that is wanted again and
+again. It is separate, it may require both, and it uses only hooks that any other code could use too.
 
 ## Adding without editing
 

@@ -67,9 +67,9 @@ const Pill = () => (
 const PROMPT = `# Blocks (module blocks)
 A patch on the canvas, shared with everyone in the session: blocks wired together.
 - modules/blocks/store.js: blocks (signal) of { id, kind, x, y, …settings }, wires (signal: "<block id>:<input>" -> "<block id>:<output>"); addBlock(kind, { x, y, …settings }), updateBlock(id, patch), removeBlock(id), setWire(to, from).
-- modules/blocks/kinds.js: valueAt(id, port) is what a port carries now (reactive), fits(from, to) whether a wire is allowed.
+- modules/blocks/kinds.js: valueAt(id, port) is what a port carries now (reactive), fits(from, to) whether a wire is allowed, neededAfter(id, port, 'dim' | 'rate') what the blocks after an output need (a model's channels, its vectors per second).
 - Kinds that come with it: pack ({ channels }: control inputs 0…, vector output out), gain ({ gain }: in, out), switch ({ on }: in, toggle, out), model ({ model: ModelRef }, a decoder: in takes a vector or latents, out is audio), speakers (in: audio).
-- Other modules bring more: joycon-blocks, clips-blocks (add_module). A mapping that belongs to a certain model or setup is a kind of block in the session's own code.
+- joycon-blocks and clips-blocks (add_module) bring more, ready-made. To wire up anything else, write a kind of block in the session's own code whose value() reads that module's signal, or whose streams() names its stream. A mapping that belongs to a certain model or setup is a kind of block in the session's own code.
 - To add a kind of block, call blockKinds.add(id, …) in a file of its own; the comment at the top of kinds.js describes the fields. Don't edit this module for it.`;
 
 const offs = [

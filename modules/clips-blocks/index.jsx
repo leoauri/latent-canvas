@@ -5,19 +5,17 @@ import { persist } from '@live/runtime';
 import { addCanvasItem } from '../../app/canvas/items.js';
 import { toScreen } from '../../app/canvas/view.js';
 import { addPill } from '../../ui/pills.jsx';
-import { act } from '../../net/shared.js';
 import { registerExtension } from '../../chat/extensions.js';
-import { clips, duration, addClip, updateClip, removeClips, newHeight } from '../clips/store.js';
+import { clips, duration } from '../clips/store.js';
+import { record } from '../clips/record.js';
 import { STREAM } from '../clips/playback.js';
-import { run, position, time, playing } from '../timeline/transport.js';
+import { run, time, playing } from '../timeline/transport.js';
 import { timeToX } from '../timeline/axis.js';
 import { isTyping } from '../timeline/typing.js';
-import { blocks, blockById, wires, parts, endOf } from '../blocks/store.js';
-import { blockKinds, kindOf, valueAt, glow } from '../blocks/kinds.js';
+import { blocks } from '../blocks/store.js';
+import { blockKinds, valueAt, neededAfter, glow } from '../blocks/kinds.js';
 
 const RED = '#ff5a36';
-const TICK_MS = 5;
-const MIN_VECTORS = 4; // shorter takes are dropped: dragging the playhead while recording starts one per move
 const USUAL_RATE = 44100 / 2048; // vectors per second, where nothing says one
 
 export const armed = persist('clips-blocks.armed', false);
@@ -26,47 +24,6 @@ export const laneY = persist('clips-blocks.laneY', 286);
 const toggleArmed = () => (armed.value = !armed.peek());
 const present = computed(() => blocks.value.some((b) => b.kind === 'timeline'));
 const sounding = computed(() => (playing.value ? clips.value.filter((c) => !c.recording && c.t <= time.value && time.value < c.t + duration(c)) : []));
-
-/** Clips are recorded at the rate of what they are played into. */
-function rateFor(id) {
-  for (const [input, output] of Object.entries(wires.peek())) {
-    if (output !== endOf(id, 'out')) continue;
-    const [to, port] = parts(input), b = blockById(to), rate = kindOf(b)?.rate?.(b, port);
-    if (rate) return rate;
-  }
-  return USUAL_RATE;
-}
-
-function take(r, id, dim) {
-  const hz = untracked(() => rateFor(id)), t0 = position(r);
-  let buf = new Float32Array(256 * dim), n = 0, clip = null;
-  const timer = setInterval(() => {
-    const now = position(r), values = valueAt(id, 'in'), before = n;
-    for (; values?.length === dim && t0 + n / hz <= now; n++) {
-      if ((n + 1) * dim > buf.length) {
-        const bigger = new Float32Array(buf.length * 2);
-        bigger.set(buf);
-        buf = bigger;
-      }
-      buf.set(values, n * dim);
-    }
-    if (n === before) return;
-    const data = buf.slice(0, n * dim);
-    if (clip) updateClip(clip, { data });
-    else {
-      const h = newHeight();
-      clip = addClip({ t: t0, y: laneY.peek() - h / 2, h, rate: hz, dim, data, recording: true }).id;
-    }
-  }, TICK_MS);
-  return () => {
-    clearInterval(timer);
-    if (!clip) return;
-    // Still playing: the clip has to end before the playhead, or its last vector would sound at once.
-    const keep = run.peek() === r ? Math.min(n, Math.floor((position(r) - t0 - 0.02) * hz)) : n;
-    if (keep < MIN_VECTORS) removeClips([clip]);
-    else act('record clip', () => updateClip(clip, { data: buf.slice(0, keep * dim), recording: undefined }));
-  };
-}
 
 const ArmPill = () =>
   present.value && (
@@ -114,7 +71,9 @@ const offs = [
       const dim = computed(() => valueAt(id, 'in')?.length ?? 0);
       return effect(() => {
         const r = run.value;
-        if (r && armed.value && dim.value) return take(r, id, dim.value);
+        if (!r || !armed.value || !dim.value) return;
+        const rate = untracked(() => neededAfter(id, 'out', 'rate')) ?? USUAL_RATE;
+        return record(r, { read: () => valueAt(id, 'in'), dim: dim.value, rate, y: () => laneY.peek() });
       });
     },
   }),

@@ -10,7 +10,8 @@ the modules below don't need each other. More blocks come from elsewhere, in any
 
 - `joycon-blocks`: Joy-Cons as blocks.
 - `clips-blocks`: the timeline as a block, which records and plays clips.
-- a session's own code, for example a mapping that only one model or setup wants.
+- a session's own code. That is the usual way: a mapping that only one model or setup wants, or what another module offers
+  (a signal, a stream) as a kind of block of a few lines.
 
 The comment at the top of `kinds.js` says how to register a kind. If one goes away its blocks stay, and carry nothing.
 
@@ -18,5 +19,6 @@ The comment at the top of `kinds.js` says how to register a kind. If one goes aw
 - `kinds.js`: what a kind of block is, and what flows between them.
 - `kinds/`: the ones that come with it. `canvas.js`: drawing, presses, drops.
 
-Values are read, not sent: `valueAt(id, port)` follows the wires back, and null means that nothing is there. Audio and
+Values are read, not sent: `valueAt(id, port)` follows the wires back, and null means that nothing is there. `neededAfter(id, port, 'dim')` tells what makes
+vectors how many channels the model at the other end takes (`'rate'`: how many a second). Audio and
 latent streams travel as `lib/streams.js` has them; gain and switch work on values only.

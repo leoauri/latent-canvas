@@ -67,6 +67,7 @@ const PROMPT = `# Clips (module clips)
 Clips of latent vectors on the timeline, shared with everyone in the session.
 - modules/clips/store.js: clips (signal, back to front) of { id, t (seconds), y and h (world: top edge and height), rate (vectors per second), dim, length, data (Float32Array, vector after vector) }; selection (signal of ids); addClip({ t, y, rate, dim, data }), updateClip(id, patch), removeClips(ids), duplicateClips(ids, dt). Never change data in place: pass a new Float32Array. Without h, a new clip is 10 px high at the current zoom, and zooms with the canvas from then on. For parallel lanes give clips the same h, 1.6 * h apart.
 - While the timeline plays, the clips are emitted as the stream 'clips' (lib/streams.js), one voice per clip with the clip's id as voice, meta { offset, y } (see modules/clips/playback.js). Nothing is connected to it: to hear clips, connect('clips', runModel(<decoder id>)) and that model to openOutput() (lib/models.js, lib/audioIO.js). The decoder's input width has to be the clips' dim. To send clips different ways, choose by msg.voice (clipById).
+- To record vectors from anything (a controller, a mapping) into a clip while the timeline plays: record(run, { read, dim, rate, y }) in modules/clips/record.js; its comment shows how. What to record, and the control that starts it, are up to the session.
 - Make clips from audio with renderOffline(<encoder id>, samples), which gives { data, dim, rate }.`;
 
 const offs = [

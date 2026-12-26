@@ -11,8 +11,8 @@ controller('left')?.state.value;    // the latest report; reactive
 const off = onReport((state, c) => { … });    // every report, about 60 a second per controller
 ```
 
-What a report has is in the prompt in `index.jsx`, which is also what the in-page agent is told. A module that
-uses this one lists it in `requires`. Controllers belong to the page they are connected to; nothing is shared.
+What a report has is in the prompt in `index.jsx`, which is also what the in-page agent is told. What a movement
+does is not decided here: a session's own code connects it, for example to `goTo` of fulldim, `record` of clips, a block. Controllers belong to the page they are connected to; nothing is shared.
 
 - `protocol.js`: the bytes. Its tests replay what real controllers answered (`test/joycon.test.mjs`).
 - `controllers.js`: connecting, and handing the devices over when the module is reloaded.

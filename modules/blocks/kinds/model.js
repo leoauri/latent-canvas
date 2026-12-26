@@ -99,6 +99,7 @@ export const dispose = blockKinds.add('model', {
   ports: () => [{ name: 'in', type: 'latents', takes: ['vector', 'latents'], x: 100, y: 16 }, { name: 'out', out: true, type: 'audio', x: 100, y: 84 }],
   streams: (b) => [modelId(b.id)],
   rate: (b) => decoder(b.id)?.rate ?? null,
+  dim: (b) => decoder(b.id)?.input.dim ?? null,
   onDrop,
   level: (b) => (live.value[b.id] ? 1 : 0),
   draw(ctx, b) {
