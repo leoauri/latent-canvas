@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The timeline and clips modules in real browsers: the transport, what the clips emit while it plays,
-// selecting, moving, copying and the marquee with a real mouse, and sharing clips with a peer.
+// selecting, moving, trimming, copying and the marquee with a real mouse, and sharing clips with a peer.
 //
 //   npm test, or on its own: node test/timeline.mjs        (its own rig on port 5317)
 import { execFile } from 'node:child_process';
@@ -191,6 +191,70 @@ async function main() {
   for (const k in want) if (JSON.stringify(moved[k]) !== JSON.stringify(want[k])) fail(`gestures: ${k} should be ${JSON.stringify(want[k])}`, moved);
   step('select, move, copy, marquee, duplicate, delete, touch');
 
+  // Trimming clip e, at 350 to 450 px, 10 px a vector.
+  const trimmed = await run('A', `
+    const log = {}, e = () => { const c = C.clipById('e'); return [Math.round(c.t * 1000) / 1000, c.skip ?? 0, c.length, c.data.length]; };
+    C.addClip({ id: 'e', t: 3, y: 300, rate: 10, dim: 2, data: ramp(10, 2) });
+    const cursorAt = async (x) => { pointer('move', x, 405); await sleep(50); return surface.style.cursor; };
+    log.cursors = [await cursorAt(352), await cursorAt(400), await cursorAt(448)];
+    drag([[352, 405], [383, 425]]);
+    log.start = [e(), Math.round(C.clipById('e').y)];
+    drag([[448, 405], [407, 405]]);
+    log.end = e();
+    const [copy] = C.duplicateClips(['e'], 0);
+    log.copy = [copy.skip, copy.length];
+    C.removeClips([copy.id]);
+    pointer('down', 382, 405); pointer('move', 395, 405);
+    log.during = e();
+    pointer('cancel', 395, 405);
+    log.cancelled = e();
+    // What plays is what shows, at the time it had before; trimmed further while it sounds, its voice goes on.
+    const got = [], off = S.subscribe('clips', (m) => m.voice === 'e' && got.push(m));
+    T.seek(3.2);
+    T.play();
+    const r = T.run.value, at = (m) => m.start / r.ctx.sampleRate + r.t0 - r.at;
+    await until(() => got.length);
+    C.trimClip(C.clipById('e'), 'end', 0.1);
+    await until(() => got.some((m) => m.kind === 'end'));
+    log.played = got.map((m) => m.kind === 'end' ? 'end' : m.data[0]);
+    log.late = Math.max(...got.map((m) => Math.abs(at(m) - (m.kind === 'end' ? 3.7 : 3 + m.data[0] / 10))));
+    T.stop();
+    // Its end trimmed to before the playhead while it sounds: it ends now, not before what was sent.
+    got.length = 0;
+    T.seek(3.4);
+    T.play();
+    const r2 = T.run.value;
+    await until(() => got.some((m) => m.data?.[0] === 5));
+    C.trimClip(C.clipById('e'), 'end', -0.3);
+    const cut = await until(() => got.find((m) => m.kind === 'end'));
+    log.cut = cut.start >= got.findLast((m) => m.kind === 'latent').start;
+    T.stop();
+    C.trimClip(C.clipById('e'), 'end', 0.3);
+    off();
+    T.seek(0.5);
+    drag([[382, 405], [100, 405]]);
+    drag([[418, 405], [900, 405]]);
+    log.whole = e();
+    drag([[448, 405], [100, 405]]);
+    log.least = e();
+    C.updateClip('e', { data: ramp(4, 2) });
+    log.replaced = e();
+    // Too narrow for edges: it moves.
+    V.view.value = { x: -50, y: -100, zoom: 0.25 };
+    drag([[126, 101], [136, 101]]);
+    log.narrow = e().slice(1);
+    C.removeClips(['e']);
+    V.view.value = { x: -50, y: -100, zoom: 1 };
+    T.seek(2.4);
+    return log;`);
+  const wantTrimmed = {
+    cursors: ['ew-resize', 'grab', 'ew-resize'], start: [[3.3, 3, 7, 20], 300], end: [3.3, 3, 3, 20], copy: [3, 3], during: [3.4, 4, 2, 20], cancelled: [3.3, 3, 3, 20],
+    played: [3, 4, 5, 6, 'end'], cut: true, whole: [3, 0, 10, 20], least: [3, 0, 1, 20], replaced: [3, 0, 4, 8], narrow: [0, 4, 8],
+  };
+  for (const k in wantTrimmed) if (JSON.stringify(trimmed[k]) !== JSON.stringify(wantTrimmed[k])) fail(`trimming: ${k} should be ${JSON.stringify(wantTrimmed[k])}`, trimmed);
+  if (trimmed.late > 0.001) fail('trimmed vectors keep their time', trimmed);
+  step('trim: edges, copies, cancel, playback, back out');
+
   const scaled = await run('A', `
     const shown = async () => { await sleep(60); const b = L('modules/clips/draw.js').boxOf(C.clipById('z'), V.view.value); return [b.w, b.h]; };
     V.view.value = { x: -50, y: -100, zoom: 4 };
@@ -234,6 +298,11 @@ async function main() {
   const back = await run('A', `await until(() => C.clipById('p').t === 9); await until(() => document.querySelector('.clips-peer')); const b = document.querySelector('.clips-peer').getBoundingClientRect(); return [document.querySelectorAll('.clips-peer').length, b.x, b.y, b.width, b.height];`);
   if (back.join() !== '1,648,298,104,14') fail("the peer's selection shows, right around the clip", back); // r is at 650, 300, 100 x 10
   step('a peer gets the clips, moves one, and shows what it selected');
+
+  await run('A', `C.trimClip(C.clipById('q'), 'start', 0.4); C.trimClip(C.clipById('q'), 'end', -0.2);`);
+  const peerTrim = await run('B', `const c = await until(() => { const c = C.clipById('q'); return c.length === 4 && c; }); return [Math.round(c.t * 1000) / 1000, c.skip, c.length, c.data.length];`);
+  if (peerTrim.join() !== '3.4,4,4,20') fail('the peer gets the trimmed clip, with what is hidden', peerTrim);
+  step('a peer gets a trim');
 
   // ---- a latent file from the assets, of a clip that is gone; other files are left to the canvas
   const dropped = await run('A', `

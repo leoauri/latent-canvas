@@ -1,11 +1,12 @@
-// Presses on the canvas: selecting, moving and copying clips, and the marquee.
+// Presses on the canvas: selecting, moving, trimming and copying clips, and the marquee.
 import { signal } from '@preact/signals';
 import { view } from '../../app/canvas/view.js';
 import { timeToX, xToTime } from '../timeline/axis.js';
-import { clips, selection, duration, moveClips, removeClips, duplicateClips, bringToFront, heightOf } from './store.js';
+import { clips, selection, duration, moveClips, removeClips, duplicateClips, bringToFront, heightOf, trimClip } from './store.js';
 import { boxOf } from './draw.js';
 
 const HIT_PAD = 3, DRAG_PX = 3;
+const EDGE_PX = 6, MIN_EDGED = 16; // narrower clips can only be moved: zoom in to trim them
 
 export const hover = signal(null); // clip id
 export const marquee = signal(null); // { x, y, w, h }, world
@@ -18,17 +19,41 @@ function hit(p) {
   });
 }
 
+function edgeAt(c, p) {
+  const b = boxOf(c, view.peek());
+  if (c.recording || !c.length || b.w < MIN_EDGED) return null;
+  return p.sx < b.x + EDGE_PX ? 'start' : p.sx > b.x + b.w - EDGE_PX ? 'end' : null;
+}
+
 export function cursor(p) {
-  hover.value = hit(p)?.id ?? null;
-  return hover.value && 'grab';
+  const c = hit(p);
+  hover.value = c?.id ?? null;
+  return c && (edgeAt(c, p) ? 'ew-resize' : 'grab');
 }
 
 export function onPointerDown(p, e) {
   if (e.button !== 0) return;
   const c = hit(p);
+  const edge = c && !e.altKey && !e.shiftKey && edgeAt(c, p);
+  if (edge) return dragEdge(c, edge, p);
   if (c) return dragClips(c, p, e);
   if (e.altKey) return drawMarquee(p, e.shiftKey ? selection.peek() : []);
   selection.value = []; // and the press goes on to what is behind (the playhead)
+}
+
+function dragEdge(c, edge, p) {
+  if (!selection.peek().includes(c.id)) selection.value = [c.id];
+  bringToFront([c.id]);
+  let moving = false;
+  return {
+    move(q) {
+      if (!moving && Math.abs(q.sx - p.sx) < DRAG_PX) return;
+      moving = true;
+      trimClip(c, edge, xToTime(q.x - p.x));
+    },
+    up() {},
+    cancel: () => moving && trimClip(c, edge, 0),
+  };
 }
 
 function dragClips(c, p, e) {

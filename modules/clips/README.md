@@ -1,11 +1,16 @@
 # Clips
 
 Sequences of latent vectors on the timeline, shared with the session. Click to select (Shift adds), drag to move
-(Shift keeps to one axis), Alt+drag to copy, Alt+drag on empty canvas for a marquee, Ctrl/⌘+D to duplicate, Delete
+(Shift keeps to one axis), drag an edge to trim, Alt+drag to copy, Alt+drag on empty canvas for a marquee, Ctrl/⌘+D to duplicate, Delete
 to remove. Latent files (`clip ….f32`) dragged from the Assets window become clips, also ones from sessions made
 before modules, as long as that session is still on this machine.
 
 A new clip is 10 px high at the zoom it is made at, and scales with the canvas from then on (`h`, world units).
+
+Trimming hides vectors and deletes none: drag the edge back out and they are there again. `data` always has all of
+them, `length` is how many show and play, and `skip` (0 when missing) how many are hidden before those. So what plays is
+`data.subarray(skip * dim, (skip + length) * dim)`: whatever looks up a clip's vectors by time has to add `skipOf(clip)`.
+From code: `trimClip(clip, 'start' | 'end', seconds)`.
 
 **Clips make no sound by themselves.** While the timeline plays they are emitted as the stream `clips`, one voice
 per clip (`playback.js`). Whatever routes signals in the session connects it, for example:

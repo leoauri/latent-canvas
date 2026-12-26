@@ -6,7 +6,7 @@ import { addCanvasItem } from '../../app/canvas/items.js';
 import { toScreen } from '../../app/canvas/view.js';
 import { addPill } from '../../ui/pills.jsx';
 import { registerExtension } from '../../chat/extensions.js';
-import { clips, duration } from '../clips/store.js';
+import { clips, duration, skipOf } from '../clips/store.js';
 import { record } from '../clips/record.js';
 import { STREAM } from '../clips/playback.js';
 import { run, time, playing } from '../timeline/transport.js';
@@ -54,7 +54,7 @@ const offs = [
     value: (b) => valueAt(b.id, 'in'),
     streams: () => [STREAM],
     level: (b) => Math.max(glow(valueAt(b.id, 'in')), ...sounding.value.map((c) => {
-      const i = Math.floor((time.value - c.t) * c.rate);
+      const i = skipOf(c) + Math.floor((time.value - c.t) * c.rate);
       return glow([...c.data.subarray(i * c.dim, (i + 1) * c.dim)]);
     })),
     draw(ctx) {

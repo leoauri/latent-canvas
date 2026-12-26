@@ -40,7 +40,7 @@ async function onDrop({ asset }, p) {
 
 function hint() {
   const chosen = selection.value.map(clipById).filter(Boolean);
-  if (!chosen.length) return clips.value.length > 0 && 'Drag a clip: move · Alt+drag: marquee (+Shift: add)';
+  if (!chosen.length) return clips.value.length > 0 && 'Drag a clip: move, its edges: trim · Alt+drag: marquee (+Shift: add)';
   const [c] = chosen;
   const what = chosen.length > 1 ? `${chosen.length} clips` : `${c.length} vectors × ${c.dim} @ ${+c.rate.toFixed(2)} Hz, ${duration(c).toFixed(2)} s`;
   return `${what} · Alt+drag: copy · ⌘/Ctrl+D: duplicate · Delete: remove`;
@@ -65,7 +65,7 @@ window.addEventListener('keydown', onKey);
 
 const PROMPT = `# Clips (module clips)
 Clips of latent vectors on the timeline, shared with everyone in the session.
-- modules/clips/store.js: clips (signal, back to front) of { id, t (seconds), y and h (world: top edge and height), rate (vectors per second), dim, length, data (Float32Array, vector after vector) }; selection (signal of ids); addClip({ t, y, rate, dim, data }), updateClip(id, patch), removeClips(ids), duplicateClips(ids, dt). Never change data in place: pass a new Float32Array. Without h, a new clip is 10 px high at the current zoom, and zooms with the canvas from then on. For parallel lanes give clips the same h, 1.6 * h apart.
+- modules/clips/store.js: clips (signal, back to front) of { id, t (seconds), y and h (world: top edge and height), rate (vectors per second), dim, length (vectors that show and play), skip (vectors of data hidden before them, 0 when missing), data (Float32Array, vector after vector, also the trimmed-off ones: what plays is data.subarray(skip * dim, (skip + length) * dim)) }; selection (signal of ids); addClip({ t, y, rate, dim, data }), updateClip(id, patch) (new data shows whole), trimClip(clip, 'start' | 'end', dt), removeClips(ids), duplicateClips(ids, dt). Never change data in place: pass a new Float32Array. Without h, a new clip is 10 px high at the current zoom, and zooms with the canvas from then on. For parallel lanes give clips the same h, 1.6 * h apart.
 - While the timeline plays, the clips are emitted as the stream 'clips' (lib/streams.js), one voice per clip with the clip's id as voice, meta { offset, y } (see modules/clips/playback.js). Nothing is connected to it: to hear clips, connect('clips', runModel(<decoder id>)) and that model to openOutput() (lib/models.js, lib/audioIO.js). The decoder's input width has to be the clips' dim. To send clips different ways, choose by msg.voice (clipById).
 - To record vectors from anything (a controller, a mapping) into a clip while the timeline plays: record(run, { read, dim, rate, y }) in modules/clips/record.js; its comment shows how. What to record, and the control that starts it, are up to the session.
 - Make clips from audio with renderOffline(<encoder id>, samples), which gives { data, dim, rate }.`;

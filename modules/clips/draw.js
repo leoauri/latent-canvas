@@ -1,6 +1,6 @@
 // Drawing clips: each is a row of coloured cells, one per vector, stretched to its duration.
 import { timeToX } from '../timeline/axis.js';
-import { clips, selection, duration, heightOf } from './store.js';
+import { clips, selection, duration, heightOf, skipOf } from './store.js';
 
 const projections = new Map(); // dim -> 3 x dim matrix turning a vector into a colour, always the same
 function projection(dim) {
@@ -20,9 +20,10 @@ function projection(dim) {
 
 const MAX_WIDTH = 16384; // px a canvas can safely have: longer clips skip vectors
 const bitmaps = new WeakMap(); // data -> canvas, one pixel high
-function bitmap({ data, dim, length }) {
+function bitmap({ data, dim }) {
   let c = bitmaps.get(data);
   if (c) return c;
+  const length = data.length / dim;
   const P = projection(dim);
   c = document.createElement('canvas');
   c.width = Math.max(1, Math.min(MAX_WIDTH, length));
@@ -42,6 +43,12 @@ function bitmap({ data, dim, length }) {
   return c;
 }
 
+/** The part of its bitmap a clip shows: { img, first, count }, in the bitmap's pixels. */
+function shown(c) {
+  const img = bitmap(c), per = (img.width * c.dim) / c.data.length;
+  return { img, first: skipOf(c) * per, count: c.length * per };
+}
+
 /** Where a clip is on the screen, px. However far out the view is, something of it stays visible. */
 export function boxOf(c, v) {
   return { x: (timeToX(c.t) - v.x) * v.zoom, y: (c.y - v.y) * v.zoom, w: Math.max(2, timeToX(duration(c)) * v.zoom), h: Math.max(2, heightOf(c) * v.zoom) };
@@ -55,10 +62,10 @@ export function drawClips(ctx, v, { w, h }, { hover, marquee }) {
     const b = boxOf(c, v);
     if (!c.length || b.x > w || b.x + b.w < 0 || b.y > h || b.y + b.h < 0) continue;
     // Only the part in view, and cell by cell when zoomed in, so that the clip's rate can be seen.
-    const img = bitmap(c), cell = b.w / img.width;
-    const from = Math.max(0, Math.floor(-b.x / cell)), to = Math.min(img.width, Math.ceil((w - b.x) / cell));
+    const { img, first, count } = shown(c), cell = b.w / count, x0 = b.x - first * cell;
+    const from = Math.max(first, Math.floor(-x0 / cell)), to = Math.min(first + count, Math.ceil((w - x0) / cell));
     ctx.imageSmoothingEnabled = cell < 1;
-    if (to > from) ctx.drawImage(img, from, 0, to - from, 1, b.x + from * cell, b.y, (to - from) * cell, b.h);
+    if (to > from) ctx.drawImage(img, from, 0, to - from, 1, x0 + from * cell, b.y, (to - from) * cell, b.h);
     if (chosen.has(c.id) || c.id === hover) outlined.push([b, chosen.has(c.id)]);
   }
   for (const [b, on] of outlined) {
@@ -81,5 +88,9 @@ export function drawClips(ctx, v, { w, h }, { hover, marquee }) {
 }
 
 export function drawMap(ctx, { X, Y }) {
-  for (const c of clips.value) if (c.length) ctx.drawImage(bitmap(c), X(timeToX(c.t)), Y(c.y), Math.max(1, X(timeToX(c.t + duration(c))) - X(timeToX(c.t))), Math.max(2, Y(c.y + heightOf(c)) - Y(c.y)));
+  for (const c of clips.value) {
+    if (!c.length) continue;
+    const { img, first, count } = shown(c);
+    ctx.drawImage(img, first, 0, count, 1, X(timeToX(c.t)), Y(c.y), Math.max(1, X(timeToX(c.t + duration(c))) - X(timeToX(c.t))), Math.max(2, Y(c.y + heightOf(c)) - Y(c.y)));
+  }
 }

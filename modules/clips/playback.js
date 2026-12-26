@@ -6,15 +6,17 @@
 import { effect } from '@preact/signals';
 import { emit } from '../../lib/streams.js';
 import { run, position, frameAt } from '../timeline/transport.js';
-import { clips, duration, heightOf } from './store.js';
+import { clips, duration, heightOf, skipOf } from './store.js';
 
 export const STREAM = 'clips';
 const TICK_MS = 5;
 const MAX_LAG = 0.5; // seconds behind after a stall: skip ahead instead of catching up
 
 function play(r) {
-  const voices = new Map(); // clip id -> { t, rate, next, meta }: as it was when last sent, and the next vector
+  const voices = new Map(); // clip id -> { origin, rate, next, meta }: as it was when last sent, and the next vector of its data
   const used = new Set(); // every voice of this run: one that ended may still be sounding further on
+  const originOf = (c) => c.t - skipOf(c) / c.rate; // when its data would start: trimming leaves it where it is
+  const inPlace = (c, v) => Math.abs(originOf(c) - v.origin) < 1e-6 && c.rate === v.rate;
   let at = position(r);
 
   function tick() {
@@ -22,7 +24,7 @@ function play(r) {
     if (now < at) return;
     if (now - at > MAX_LAG) {
       at = now;
-      for (const v of voices.values()) v.t = NaN; // entered anew
+      for (const v of voices.values()) v.origin = NaN; // entered anew
     }
     const list = clips.peek(), under = new Set();
     for (const c of list) {
@@ -30,13 +32,13 @@ function play(r) {
       if (c.recording || !c.length || c.t > now || end <= at) continue;
       under.add(c.id);
       let v = voices.get(c.id);
-      if (v?.t !== c.t || v.rate !== c.rate) {
-        voices.set(c.id, (v = { t: c.t, rate: c.rate, next: Math.max(0, Math.floor((at - c.t) * c.rate)) }));
+      if (!v || !inPlace(c, v)) {
+        voices.set(c.id, (v = { origin: originOf(c), rate: c.rate, next: skipOf(c) + Math.max(0, Math.floor((at - c.t) * c.rate)) }));
         used.add(c.id);
       }
       v.meta = { offset: r.t0 - r.at, y: c.y + heightOf(c) / 2 };
-      for (; v.next < c.length; v.next++) {
-        const t = Math.max(c.t + v.next / c.rate, at);
+      for (; v.next < skipOf(c) + c.length; v.next++) {
+        const t = Math.max(v.origin + v.next / c.rate, at);
         if (t > now) break;
         emit(STREAM, { kind: 'latent', data: c.data.subarray(v.next * c.dim, (v.next + 1) * c.dim), dim: c.dim, rate: c.rate, start: frameAt(t, r), voice: c.id, meta: v.meta });
       }
@@ -44,9 +46,10 @@ function play(r) {
     for (const [id, v] of voices) {
       if (under.has(id)) continue;
       // It ran out, or was removed or moved away: then it ends here.
-      const c = list.find((x) => x.id === id && x.t === v.t);
+      const c = list.find((x) => x.id === id && inPlace(x, v));
+      const cut = c && v.next > skipOf(c) + c.length; // trimmed to before what was sent already: not to end before that
       voices.delete(id);
-      emit(STREAM, { kind: 'end', voice: id, start: frameAt(c ? Math.min(now, c.t + duration(c)) : now, r), meta: v.meta });
+      emit(STREAM, { kind: 'end', voice: id, start: frameAt(c && !cut ? Math.min(now, c.t + duration(c)) : now, r), meta: v.meta });
     }
     at = now;
   }

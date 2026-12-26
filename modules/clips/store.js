@@ -11,6 +11,8 @@ const NEW_HEIGHT = 10; // px on the screen of whoever adds the clip; from then o
 export const newHeight = () => NEW_HEIGHT / view.peek().zoom;
 /** A clip's world height (clips from version 1.0 have none of their own). */
 export const heightOf = (c) => c.h ?? NEW_HEIGHT;
+/** How many of its vectors are hidden before the first one that shows. */
+export const skipOf = (c) => c.skip ?? 0;
 export const LATENT_TYPE = 'application/x-redaw-latents';
 
 /**
@@ -21,9 +23,10 @@ export const LATENT_TYPE = 'application/x-redaw-latents';
  * @property {number} [h]     world height: see heightOf
  * @property {number} rate    vectors per second
  * @property {number} dim     numbers per vector
- * @property {number} length  vectors
- * @property {Float32Array} data  length * dim numbers, vector after vector. Never changed in place:
- *   a clip with other vectors gets a new array
+ * @property {number} length  vectors that show and play
+ * @property {number} [skip]  vectors of the data hidden before those (0 when missing)
+ * @property {Float32Array} data  all its vectors, one after the other, also those trimmed off either end.
+ *   Never changed in place: a clip with other vectors gets a new array
  * @property {boolean} [recording]  still growing: stays on this page, and isn't played, until this is gone
  */
 
@@ -63,17 +66,20 @@ function load(hash, name) {
 }
 
 const isShape = (c) => [c?.t, c?.y, heightOf(c ?? {})].every(Number.isFinite) && heightOf(c) > 0 && Number.isFinite(c.rate) && c.rate > 0 && Number.isInteger(c.dim) && c.dim > 0 && c.dim <= 4096;
+const total = (c) => c.data.length / c.dim;
+// Two peers trimming opposite edges at once can add up to more than there is.
+const within = (c) => (skipOf(c) + c.length > total(c) ? { ...c, length: Math.max(0, total(c) - skipOf(c)) } : c);
 const offs = [
   shared('clips', clips, {
     kind: 'list',
     label: 'edit clips',
     keepLocal: (c) => c.recording || !hashes.has(c.data),
-    valid: (c) => isShape(c) && Number.isInteger(c.length) && c.length >= 0 && typeof c.dataHash === 'string',
+    valid: (c) => isShape(c) && Number.isInteger(c.length) && c.length >= 0 && Number.isInteger(skipOf(c)) && skipOf(c) >= 0 && typeof c.dataHash === 'string',
     encode: ({ data, recording, ...c }) => ({ ...c, dataHash: hashes.get(data) }),
     decode: ({ dataHash, ...c }, prev) => {
-      if (prev && hashes.get(prev.data) === dataHash) return { ...c, data: prev.data };
+      if (prev && hashes.get(prev.data) === dataHash) return within({ ...c, data: prev.data });
       return load(dataHash, `clip ${c.id}.f32`).then((data) => {
-        if (data.length >= c.length * c.dim) return { ...c, data };
+        if (data.length >= c.length * c.dim) return within({ ...c, data });
         console.warn(`clips: ${c.id} is left out: its file is shorter than it says`);
         return null;
       });
@@ -90,7 +96,8 @@ export const clipById = (id) => clips.value.find((c) => c.id === id) ?? null;
 const fitted = (c) => {
   if (!isShape(c) || !(c.data instanceof Float32Array)) throw new Error('a clip needs { t, y, rate, dim, data: Float32Array }');
   if (c.data.length % c.dim) throw new Error(`${c.data.length} numbers don't divide into vectors of ${c.dim}`);
-  return { ...c, length: c.data.length / c.dim };
+  const { skip, ...rest } = c;
+  return { ...rest, length: c.data.length / c.dim };
 };
 /** Adds a clip { t, y, h?, rate, dim, data } on top; its length follows from the data. Returns it. */
 export function addClip({ id = crypto.randomUUID(), t = 0, y = 0, h = newHeight(), ...rest }) {
@@ -99,6 +106,13 @@ export function addClip({ id = crypto.randomUUID(), t = 0, y = 0, h = newHeight(
   return clip;
 }
 export const updateClip = (id, patch) => void (clips.value = clips.peek().map((c) => (c.id === id ? (patch.data || patch.dim ? fitted : (x) => x)({ ...c, ...patch }) : c)));
+/** Moves the 'start' or 'end' edge of a clip dt seconds from where it is in `was`, by whole vectors, as far as its data goes. */
+export function trimClip(was, edge, dt) {
+  const skip = skipOf(was), end = skip + was.length, by = Math.round(dt * was.rate);
+  if (edge === 'end') return updateClip(was.id, { length: Math.max(skip + 1, Math.min(total(was), end + by)) - skip });
+  const first = Math.max(0, Math.min(end - 1, skip + by));
+  updateClip(was.id, { t: was.t + (first - skip) / was.rate, skip: first, length: end - first });
+}
 export function removeClips(ids) {
   const gone = new Set(ids);
   clips.value = clips.peek().filter((c) => !gone.has(c.id));
