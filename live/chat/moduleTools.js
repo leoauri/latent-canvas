@@ -109,7 +109,7 @@ export function replaceInCode({ find, replace, module: id, scope = id ? 'inside'
     if (after != null) files[path] = { before, after: own(before, after) };
     edits = edits.map((f) => (f.path !== path || f.delete ? f : f.create != null ? { ...f, create: own(null, f.create) } : { ...f, edits: f.edits.map((e) => ({ ...e, new_str: own(e.old_str, e.new_str) })) }));
   }
-  if (!dry_run && edits !== m?.edits && done.length) vfs.mergeInto(fs.id, [], { modules: { add: [{ ...m, files, edits }] } });
+  if (m && !dry_run && edits !== m.edits && done.length) vfs.mergeInto(fs.id, [], { modules: { add: [{ ...m, files, edits }] } });
   const where = scope === 'everywhere' ? '' : ` ${scope} module ${id}`;
   if (!done.length) return `No match${where}.${left.length ? ` Matches elsewhere in those files, left alone (lines):\n${left.join('\n')}` : ''}`;
   return [

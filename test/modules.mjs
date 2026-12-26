@@ -81,6 +81,11 @@ async function agentAndPeer() {
   const renamed = await run('A', `
     await tool('str_replace_based_edit_tool', { command: 'create', path: 'app/Other.js', file_text: 'export const Caption = 1;\\n' });
     await tool('apply_changes', { label: 'other' });
+    await tool('replace_in_code', { find: 'Caption = 1', replace: 'Caption = 2', paths: ['app/Other.js'] });
+    await tool('replace_in_code', { find: 'Caption = 2', replace: 'Caption = 1', paths: ['app/Other.js'] });
+    await tool('replace_in_code', { find: 'export const', replace: 'export  const', paths: ['app/Other.js'] });
+    await tool('apply_changes', { label: 'without a module' });
+    const records = [...vfs.modules.keys()].map(String);
     const find = 'Caption(?!\\\\.jsx)', opts = { find, replace: 'Label', regex: true, whole_word: true, module: 'caption' };
     const dry = await tool('replace_in_code', { ...opts, dry_run: true });
     const outside = await tool('replace_in_code', { ...opts, scope: 'outside', dry_run: true });
@@ -91,7 +96,8 @@ async function agentAndPeer() {
     const removal = L('net/modules.js').stageRemove('caption', 'check');
     const back = vfs.overlay('check').read('app/Workspace.jsx') === vfs.readBase('app/Workspace.jsx');
     await vfs.deleteOverlay('check');
-    return { dry, outside, applied, other: vfs.readCommitted('app/Other.js'), workspace: vfs.readCommitted('app/Workspace.jsx'), removal, back, map: await tool('list_files') };`);
+    return { records, dry, outside, applied, other: vfs.readCommitted('app/Other.js'), workspace: vfs.readCommitted('app/Workspace.jsx'), removal, back, map: await tool('list_files') };`);
+  if (renamed.records.join() !== 'shapes,caption') fail('replacing without a module records none', renamed.records);
   if (!/app\/Workspace\.jsx: \d+, \d+/.test(renamed.dry) || /Other/.test(renamed.dry)) fail('a dry run inside the module', renamed.dry);
   if (!/app\/Other\.js: 1/.test(renamed.outside) || !/Left alone[^]*Workspace/.test(renamed.outside)) fail('a dry run outside the module', renamed.outside);
   if (!/<Label \/>/.test(renamed.workspace) || !/Caption = 1/.test(renamed.other)) fail('renamed inside only', renamed);
@@ -132,8 +138,16 @@ async function agentAndPeer() {
     await until(() => document.querySelector('.caption'));
     return { refused, staged, gone, reverted, back: vfs.modules.has('caption') };`);
   if (!/required by caption/.test(removed.refused) || !removed.gone || !removed.back) fail('removing and reverting', removed);
+  // Sessions saved a record without an id while replace_in_code still made them: the Modules window crashed on it.
+  await run('A', `
+    vfs.modules.set(undefined, { files: {}, edits: [] });
+    vfs.history.at(-1).modules = [[undefined, { files: {}, edits: [] }]];
+    await vfs._saveLayer();`);
   await rig('A', 'reload');
   await wait('A', `L('net/session.js')?.status.value === 'ready' && vfs.modules.size === 2 && !!document.querySelector('.caption')`);
+  await rig('A', 'click', 'button[title^=Modules]');
+  await wait('A', `!!document.querySelector('[data-module="shapes"]')`);
+  if (await run('A', `return vfs.history.some((e) => e.modules?.some(([id]) => !id))`)) fail('the history could bring the record back');
   step('removing, reverting and reloading');
   console.log(await rig('A', 'screenshot'));
   await noErrors('A');

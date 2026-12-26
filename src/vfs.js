@@ -100,7 +100,7 @@ function historyEntry(e) {
   if (e.intent) entry.intent = e.intent;
   if (e.overlayId) entry.overlayId = e.overlayId;
   if (e.revertOf) entry.revertOf = e.revertOf;
-  if (e.modules) entry.modules = e.modules; // [[module id, its record before this (null: none)]]
+  if (e.modules) entry.modules = e.modules.filter(([id]) => id); // [[module id, its record before this (null: none)]]; ids: see _loadLayer
   entry.label ||= deriveLabel(entry.files);
   Object.defineProperty(entry, 'changes', { get: () => entry.files, enumerable: false });
   Object.defineProperty(entry, 'time', { get: () => entry.at, enumerable: false });
@@ -396,7 +396,8 @@ export class VFS {
     this.layerId = id;
     const rec = id ? await get(id, layerStore).catch(() => null) : null;
     this.layer = rec?.files instanceof Map ? rec.files : new Map();
-    this.modules = rec?.modules instanceof Map ? rec.modules : new Map();
+    // replace_in_code used to save a record without an id when it was used without a module: left out.
+    this.modules = new Map(rec?.modules instanceof Map ? [...rec.modules].filter(([id]) => id) : []);
     this.layerSavedAt = rec?.at ?? null; // when this layer was last saved (null: new)
     const hist = id ? rec?.history : await get('history', metaStore).catch(() => null);
     this.history = (hist || []).map(historyEntry);
