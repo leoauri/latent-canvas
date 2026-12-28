@@ -4,7 +4,6 @@
 //   publish(key, signal)   share a local signal under a key (null = nothing to show); returns unbind
 //   others                 signal: { [peerId]: { name, color, client, state: { key: value }, at } }
 //   show                   signal: whether this page draws others' presence (persisted locally)
-//   remoteNow(peerId)      the peer's Date.now() as estimated here (clock offset from pings)
 //
 // Updates are throttled per key (THROTTLE_MS); a peer that joins gets everything at once. A peer that
 // goes quiet for STALE_MS (no heartbeat) or leaves the room is dropped.
@@ -16,7 +15,6 @@ import { myName } from './changes.js';
 const THROTTLE_MS = 50;
 const HEARTBEAT_MS = 4000;
 const STALE_MS = 12000;
-const PINGS = 5; // clock samples per peer (the one with the shortest round trip wins)
 
 /** A stable id for this browser profile (room peer ids change with every module reload). */
 const clientId = (() => {
@@ -52,7 +50,6 @@ const offShow = show.subscribe((v) => {
 
 export const others = signal({});
 const mine = new Map(); // key -> current value
-const offsets = new Map(); // peerId -> { rtt, offset } (their clock minus ours, ms)
 
 const header = () => ({ type: 'presence', client: clientId, name: myName.value, color: myColor });
 
@@ -105,8 +102,6 @@ function setPeer(id, fn) {
 
 const offMsg = room.onMessage((from, msg) => {
   if (!msg || typeof msg !== 'object') return;
-  if (msg.type === 'presence-ping') return void room.sendTo(from, { type: 'presence-pong', t0: msg.t0, t1: Date.now() });
-  if (msg.type === 'presence-pong') return void gotPong(from, msg);
   if (msg.type !== 'presence' || typeof msg.client !== 'string') return;
   const state = msg.state && typeof msg.state === 'object' ? msg.state : {};
   setPeer(from, (p) => {
@@ -122,31 +117,10 @@ const offMsg = room.onMessage((from, msg) => {
   });
 });
 
-// ---- clocks ------------------------------------------------------------------------------------
-
-function ping(id, n) {
-  if (n <= 0 || room.peers.peek()[id]?.state !== 'open') return;
-  room.sendTo(id, { type: 'presence-ping', t0: Date.now() });
-  setTimeout(() => ping(id, n - 1), 300);
-}
-function gotPong(from, { t0, t1 }) {
-  const t2 = Date.now();
-  if (typeof t0 !== 'number' || typeof t1 !== 'number') return;
-  const rtt = t2 - t0;
-  const cur = offsets.get(from);
-  if (!cur || rtt < cur.rtt) offsets.set(from, { rtt, offset: t1 - (t0 + t2) / 2 });
-}
-/** The peer's clock now, as far as we can tell (ms). */
-export const remoteNow = (peerId) => Date.now() + (offsets.get(peerId)?.offset ?? 0);
-/** Converts a timestamp from the peer's clock to ours. */
-export const toLocal = (peerId, t) => t - (offsets.get(peerId)?.offset ?? 0);
-
 const offPeer = room.onPeer((id, state) => {
   if (state === 'open') {
     sendAll(id);
-    ping(id, PINGS);
   } else {
-    offsets.delete(id);
     setPeer(id, () => null);
   }
 });
@@ -168,7 +142,6 @@ const offName = effect(() => {
 // Peers already open when this module (re)loads.
 for (const id of room.openPeers()) {
   sendAll(id);
-  ping(id, PINGS);
 }
 
 export function dispose() {
