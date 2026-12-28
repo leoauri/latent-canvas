@@ -1153,36 +1153,6 @@ export class VFS {
   }
 
   /**
-   * Undo one history entry by id. The newest entry is reverted like revert(1); an older one is
-   * undone by a three-way merge onto the current files and recorded as a new 'revert' entry.
-   */
-  revertEntry(id, opts = {}) {
-    if (this.history[this.history.length - 1]?.id === id) return this.revert(1, opts);
-    return this._serial(async () => {
-      if (this.trialState) return this._busy();
-      const entry = this.history.find((e) => e.id === id);
-      if (!entry) return { ok: false, message: `no history entry ${id}` };
-      const changes = new Map();
-      const conflicts = [];
-      for (const f of entry.files) {
-        const r = this._mergeFile(f.path, { source: f.before, base: f.after }, `before ${entry.label}`);
-        if (r.conflict) conflicts.push(r.conflict);
-        else if (!r.same) changes.set(f.path, r.change);
-      }
-      if (conflicts.length) return this._conflictResult({ conflicts, unresolved: [] }, null, false);
-      if (!changes.size) return { ok: true, message: 'nothing to revert', changed: [] };
-      const result = await this._transact(changes, { ...opts, origin: 'revert', label: opts.label ?? `revert: ${entry.label}`, revertOf: id });
-      if (result.ok) {
-        this._restoreModules(entry);
-        await this._saveLayer();
-        result.reverted = [{ id: entry.id, label: entry.label }];
-        this._changed();
-      }
-      return result;
-    });
-  }
-
-  /**
    * Changes that arrived on disk (your editor, an agent outside the browser, git), [{ path, source,
    * mtime }] (one item: one file): they change the base. Where the open session's layer has its own
    * version of a file, the change is merged under it. Applied in one transaction, so files that need
