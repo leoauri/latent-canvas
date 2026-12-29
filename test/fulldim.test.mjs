@@ -19,14 +19,23 @@ test('mix goes through both ends and beyond', () => {
   assert.deepEqual(mix([0, 1], [2, 1], -1), [-2, 1]);
 });
 
-test('unexplored is further from the others than random, and stays as spread out', () => {
-  const known = [];
-  for (let i = 0; i < 60; i++) known.push(unexploredVector(8, known, 200));
-  const rms = (vs) => Math.sqrt(vs.flat().reduce((s, x) => s + x * x, 0) / vs.flat().length);
-  assert.ok(rms(known.slice(-20)) > 0.5, `spread ${rms(known.slice(-20))}`); // random ones have 0.58
-  const mean = (make) => Array.from({ length: 30 }, () => gap(make(), known)).reduce((a, b) => a + b) / 30;
-  assert.ok(mean(() => unexploredVector(8, known)) > mean(() => randomVector(8)) * 1.1);
-  assert.equal(unexploredVector(8, [[1, 2]]).length, 8); // others of another width don't count
+test('unexplored stays within the spread of the others, and keeps away from them', () => {
+  const dim = 8, center = Array(dim).fill(5), known = Array.from({ length: 20 }, () => randomVector(dim).map((x) => 5 + 0.1 * x));
+  const mean = center.map((_, i) => known.reduce((s, v) => s + v[i], 0) / known.length);
+  const sigma = Math.sqrt(known.reduce((s, v) => s + size(v.map((x, i) => x - mean[i])) ** 2, 0) / 19 / dim + 1e-6);
+  const average = (make) => Array.from({ length: 30 }, () => gap(make(), known)).reduce((a, b) => a + b) / 30;
+  for (let i = 0; i < 20; i++) assert.ok(unexploredVector(dim, known).every((x, i) => Math.abs(x - mean[i]) <= sigma + 1e-6));
+  assert.ok(average(() => unexploredVector(dim, known)) > average(() => randomVector(dim).map((x, i) => x * sigma + mean[i])) * 1.1);
+});
+
+test('without a spread to go by, unexplored is the farthest in the cube', () => {
+  const inCube = (v) => v.length === 8 && v.every((x) => Math.abs(x) <= 1);
+  assert.ok(inCube(unexploredVector(8, [])));
+  assert.ok(inCube(unexploredVector(8, [[1, 2], [3, 4], [5, 6]]))); // others of another width don't count
+  for (const known of [[Array(8).fill(0.9)], [Array(8).fill(0.9), Array(8).fill(0.8)], Array(5).fill(Array(8).fill(0.9))]) {
+    const v = unexploredVector(8, known);
+    assert.ok(inCube(v) && gap(v, known) > 2, `${gap(v, known)}`);
+  }
 });
 
 test('a spiral starts at its centre, winds out evenly, and each in its own direction', () => {

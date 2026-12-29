@@ -1,0 +1,15 @@
+.window button.fulldim-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 0 8px 0 0;
+  background: none;
+  border-color: transparent;
+  cursor: grab;
+  touch-action: none; /* a finger drags it too */
+}
+.window button.fulldim-node:hover { background: var(--input-bg); }
+.fulldim-picture { display: block; width: 44px; height: 44px; }
+/* The node on its way to the canvas: over the windows it comes out from under. */
+.fulldim-dragged { position: fixed; margin: -22px 0 0 -22px; pointer-events: none; z-index: calc(var(--z-preview) - 1); }

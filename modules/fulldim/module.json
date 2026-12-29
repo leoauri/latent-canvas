@@ -1,5 +1,5 @@
 {
   "name": "Fulldim",
-  "version": "1.1",
+  "version": "1.2",
   "description": "Explore a high-dimensional latent space by hand: points on the canvas that each stand for a whole vector (origin, random, unexplored), lines to slide along between them, and hyperspirals that wind out from a point through all dimensions. The vector of the point you are at is there for whatever should use it (a decoder model, say): that is connected in the session."
 }

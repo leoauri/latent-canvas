@@ -2,7 +2,7 @@
 import { signal } from '@preact/signals';
 import { toScreen } from '../../app/canvas/view.js';
 import { act } from '../../net/shared.js';
-import { points, active, selected, dims, pointById, placeOf, vectorOf, isLine, scaleOf, hasVector, canReroll, goTo, updatePoint, removePoint, reroll, pin, link, canLink } from './store.js';
+import { points, layers, active, selected, dims, pointById, placeOf, vectorOf, isLine, scaleOf, hasVector, canReroll, goTo, updatePoint, removePoint, reroll, pin, link, canLink, mappings, mappingOf, selectedMapping } from './store.js';
 import { unpack, spiralOffset } from './space.js';
 
 // Sizes are px at the zoom a point was added at: times its scale, they are world units.
@@ -19,15 +19,18 @@ const linking = signal(null); // { from, x, y }
 
 const at = (p) => (torn.value?.id === p.id ? torn.value : placeOf(p));
 const near = (p, q, r) => !!q && Math.hypot(p.x - q.x, p.y - q.y) <= r;
-const pointAt = (p) => points.value.findLast((q) => near(p, at(q), Math.max(RADIUS[q.kind], 12) * scaleOf(q))) ?? null;
-export const bounds = () => points.value.flatMap((p) => {
-  const c = placeOf(p), r = radiusOf(p);
-  return c ? [{ x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r }] : [];
-});
+const pointAt = (p) => layers.value.findLast((q) => near(p, at(q), Math.max(RADIUS[q.kind], 12) * scaleOf(q))) ?? null;
+const box = (p) => {
+  const c = p && at(p), r = p && radiusOf(p);
+  return c ? { x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r } : null;
+};
+export const bounds = () => points.value.map(box).filter(Boolean);
+/** Where a point is that is named by its id, as 'active' or 'selected', or by its kind (the frontmost one). */
+export const locate = (what) => box(pointById({ active: active.value, selected: selected.value }[what] ?? what) ?? layers.value.findLast((p) => p.kind === what));
 
 /** On the overview: the same circles, small, but never too small to see. */
 export function drawMap(ctx, { X, Y }) {
-  for (const p of points.value) {
+  for (const p of layers.value) {
     const c = placeOf(p);
     if (!c) continue;
     circle(ctx, X(c.x), Y(c.y), Math.max(1.5, X(c.x + radiusOf(p)) - X(c.x)));
@@ -56,7 +59,15 @@ const linkHandle = {
     };
   },
 };
-const linkTarget = (from, p) => points.value.findLast((q) => near(p, at(q), LINK_REACH * scaleOf(q)) && canLink(from, q.id)) ?? null;
+/** The nearest one: a place that was slid a little off a point is not in the way of the point. */
+function linkTarget(from, p) {
+  let best = null, least = Infinity;
+  for (const q of layers.value) {
+    const c = at(q), d = c ? Math.hypot(p.x - c.x, p.y - c.y) : Infinity;
+    if (d <= least && d <= LINK_REACH * scaleOf(q) && canLink(from, q.id)) (best = q), (least = d);
+  }
+  return best;
+}
 
 function handles() {
   const p = pointById(selected.value), c = p && !torn.value && at(p);
@@ -66,6 +77,31 @@ function handles() {
   return list.map((h, i) => ({ ...h, of: p, scale: s, x: c.x + (i - (list.length - 1) / 2) * 22 * s, y: c.y + (RADIUS[p.kind] + 18) * s }));
 }
 const handleAt = (p) => handles().find((h) => near(p, h, (HANDLE + 2) * h.scale));
+
+// ---- labels of the mappings, over their points -----------------------------------------------
+
+const FONT = '600 11px system-ui, sans-serif', LABEL = 18, GAP = 4;
+const measure = document.createElement('canvas').getContext('2d');
+
+/** x, y (world): the middle; w: px at scale s. Next to each other where peers mapped the same point at the same time. */
+function labels() {
+  const byPoint = new Map();
+  for (const [trigger, { point, label }] of Object.entries(mappings.value)) byPoint.set(point, [...(byPoint.get(point) ?? []), { trigger, point, name: label || trigger }]);
+  measure.font = FONT;
+  return [...byPoint].flatMap(([id, list]) => {
+    const p = pointById(id), c = p && at(p);
+    if (!c) return [];
+    const s = scaleOf(p), y = c.y - (RADIUS[p.kind] + 17) * s;
+    for (const l of list) l.w = measure.measureText(l.name).width + 12;
+    let left = -list.reduce((sum, l) => sum + l.w + GAP, -GAP) / 2;
+    return list.map((l) => {
+      const x = c.x + (left + l.w / 2) * s;
+      left += l.w + GAP;
+      return { ...l, x, y, s };
+    });
+  });
+}
+const labelAt = (p) => labels().findLast((l) => Math.abs(p.x - l.x) <= (l.w / 2) * l.s && Math.abs(p.y - l.y) <= (LABEL / 2) * l.s);
 
 // ---- presses ---------------------------------------------------------------------------------
 
@@ -84,6 +120,12 @@ export function onPointerDown(p, e) {
   if (e.button !== 0) return;
   const handle = handleAt(p);
   if (handle) return handle.press(handle.of, p);
+  const label = labelAt(p);
+  if (label) {
+    goTo(null);
+    selectedMapping.value = label.trigger;
+    return {};
+  }
   const q = pointAt(p);
   goTo(q?.id ?? null);
   if (!q) return;
@@ -109,10 +151,12 @@ export function onPointerDown(p, e) {
 }
 export const cursor = (p) => {
   const h = handleAt(p);
-  return h ? (h.sign === linkHandle.sign ? 'crosshair' : 'pointer') : pointAt(p) && 'grab';
+  if (h) return h.sign === linkHandle.sign ? 'crosshair' : 'pointer';
+  return labelAt(p) ? 'pointer' : pointAt(p) && 'grab';
 };
 
 export function hint() {
+  if (mappingOf(selectedMapping.value)) return 'Backspace: remove the mapping';
   const p = pointById(selected.value);
   if (!p) return null;
   return [isLine(p) && 'Drag: slide, also past the ends · Pull away: remove', canReroll(p) && 'Enter: new random', 'Backspace: remove', 'Esc: leave the point'].filter(Boolean).join(' · ');
@@ -133,11 +177,11 @@ function line(ctx, a, b, color, s) {
 }
 
 const circle = (ctx, x, y, r) => (ctx.beginPath(), ctx.arc(x, y, r, 0, Math.PI * 2));
-const text = (ctx, s, x, y, font) => {
+const text = (ctx, s, x, y, font, color = '#ececf1') => {
   ctx.font = font;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ececf1';
+  ctx.fillStyle = color;
   ctx.fillText(s, x, y);
 };
 
@@ -180,14 +224,9 @@ const MARKS = {
   },
 };
 
-function drawPoint(ctx, p) {
-  const c = at(p), r = RADIUS[p.kind], off = torn.value?.id === p.id;
-  if (!c) return;
-  ctx.save();
-  ctx.translate(c.x, c.y);
-  ctx.scale(scaleOf(p), scaleOf(p));
-  // Of another width than the model takes, or on a line between two widths: nothing to hear here.
-  if (hasVector(p) && vectorOf(p)?.length !== dims.value) ctx.globalAlpha = 0.35;
+/** A point around (0, 0), at its usual size; it doesn't have to be on the canvas. */
+export function drawNode(ctx, p) {
+  const r = RADIUS[p.kind], off = torn.value?.id === p.id;
   ctx.fillStyle = COLORS[p.kind];
   ctx.strokeStyle = off ? '#ff5a36' : '#ececf1';
   ctx.lineWidth = off || selected.value === p.id ? 2.5 : 1.2;
@@ -202,6 +241,35 @@ function drawPoint(ctx, p) {
     circle(ctx, 0, 0, r + 4);
     ctx.stroke();
   }
+}
+
+function drawPoint(ctx, p) {
+  const c = at(p);
+  if (!c) return;
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.scale(scaleOf(p), scaleOf(p));
+  // Of another width than the model takes, or on a line between two widths: nothing to hear here.
+  if (hasVector(p) && vectorOf(p)?.length !== dims.value) ctx.globalAlpha = 0.35;
+  drawNode(ctx, p);
+  ctx.restore();
+}
+
+function drawLabel(ctx, { trigger, point, name, w, x, y, s }) {
+  const here = active.value === point;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.beginPath();
+  ctx.roundRect(-w / 2, -LABEL / 2, w, LABEL, 5);
+  ctx.fillStyle = here ? '#ffe14d' : '#202025';
+  ctx.fill();
+  if (selectedMapping.value === trigger) {
+    ctx.strokeStyle = '#4db3e6';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+  text(ctx, name, 0, 0.5, FONT, here ? '#202025' : undefined);
   ctx.restore();
 }
 
@@ -216,7 +284,8 @@ export function draw(ctx, view) {
       line(ctx, p.t < 0 ? c : a, p.t > 1 ? c : b, '#8a8a94', scaleOf(p));
     }
   }
-  for (const p of points.value) drawPoint(ctx, p);
+  for (const p of layers.value) drawPoint(ctx, p);
+  for (const l of labels()) drawLabel(ctx, l);
   for (const h of handles()) {
     ctx.fillStyle = '#202025';
     ctx.strokeStyle = '#55555f';

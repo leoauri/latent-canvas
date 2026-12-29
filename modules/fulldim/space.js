@@ -7,14 +7,24 @@ const distance = (a, b) => Math.sqrt(a.reduce((sum, v, i) => sum + (v - b[i]) **
 /** Anywhere in the cube from -1 to 1. */
 export const randomVector = (dim) => uniform(dim, -1, 1);
 
-/** Of many random vectors, the one whose nearest neighbour among `known` is furthest away. */
+/**
+ * A vector away from the `known` ones, as the Godot version finds it. Candidates are drawn around their mean, up to their
+ * spread (one for all dimensions) in each dimension; the one with the widest gap to its nearest neighbour is taken, where
+ * a gap counts a little less the further out it is. Fewer than three vectors, or all in one place, have no spread to go
+ * by: then the candidates are anywhere in the cube.
+ */
 export function unexploredVector(dim, known, candidates = 500) {
-  const others = known.filter((v) => v.length === dim);
-  let best = randomVector(dim), gap = -1;
-  if (!others.length) return best;
+  const others = known.filter((v) => v.length === dim), n = others.length;
+  if (!n) return randomVector(dim);
+  const mean = Array.from({ length: dim }, (_, i) => others.reduce((sum, v) => sum + v[i], 0) / n);
+  const variance = n < 3 ? 0 : others.reduce((sum, v) => sum + distance(v, mean) ** 2, 0) / (n - 1) / dim;
+  const spread = variance > 1e-6, sigma = Math.sqrt(variance + 1e-6);
+  const candidate = () => (spread ? randomVector(dim).map((x, i) => Math.fround(x * sigma + mean[i])) : randomVector(dim));
+  const weight = (v) => (spread ? Math.exp(-0.5 * (2 / dim) * (distance(v, mean) / (sigma * Math.sqrt(dim))) ** 2) : 1);
+  let best = null, most = -1;
   for (let i = 0; i < candidates; i++) {
-    const v = randomVector(dim), nearest = Math.min(...others.map((o) => distance(v, o)));
-    if (nearest > gap) (best = v), (gap = nearest);
+    const v = candidate(), score = weight(v) * Math.min(...others.map((o) => distance(v, o)));
+    if (score > most) (best = v), (most = score);
   }
   return best;
 }
