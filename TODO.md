@@ -1,39 +1,37 @@
 - [ ] Display remaining LLM key quota?
 - [ ] Rule, don't let scroll edit knobs. This destroys settings when you're moving around
-- [ ] Make layer editing move the playback head.
 - [ ] Do we use anira Process wait for the offline path?
 - [ ] What I can't reach: the audio worklet's own timing, CPU load inside the inference threads, and the browser's performance profiler.
-- [ ] Think about layer editing to be a bit more elegant/not get in the way
 - [ ] Can the agent get screenshots?
 - [ ] Probably also the auto-merges which judged to be redundant moved into redundant tab
 - [ ] Restore window position when scrolled and background reload happens. Scan for any view state that gets lost on automatic reloads
 - [ ] Make parallel tracks make sense for current zoom level when recording starts
-- [ ] Hovering a latent recording layer makes other layers' clips grey out
 - [ ] ● Editing the LLM key, then including it in the link still includes the old key... or, it didn't accept the new key because the one was set in the settings...
-- [ ] iPhone fix - layer stack disappear when touch canvas
 - [ ] ● Pre-bake the pre-bake
 - [ ] scroll overflowing buttons in agent window
 - [ ] Redundancy check retries forever without an LLM key: the Pi logs a 401 every 5 min since Nov 24 (net/redundant.js RETRY_MS). Stop after an auth error until the key changes; skip with ?engine=off
 - [ ] Long-lived (background) tabs drop and rejoin every ~15–20 min overnight ("disconnected for 10s", room.js): check whether the timeout is too strict for throttled tabs
 - [ ] Document the shared-doc format for non-browser clients (SqueakXR): ids and order entries are plain strings, edit single entries rather than whole containers, {label, origin} change messages. Only after base follows it (doc bloat item)
-- [ ] Canvas stuff should resize with canvas
-- [ ] Canvas stuff should not interfere with pinch resizing
 - [ ] Canvas elements should appear the same size for all participants with regards to other elements
-- [ ] Fix dropping models onto stack, clumsy
-- [ ] Stuff in layer stack should not block spacebar
-- [ ] (Nothing should block spacebar)
-- [ ] Controls should always live update sound, not wait to let go before changing
 - [ ] Also link to other entities like can with layers
-- [x] Make it a marquee 😅
-- [ ] Passthrough shared or not? Actually maybe this is just confusing, and there should just be an option to monitor audio reaching the output from the input path
-- [ ] Kick off "recipe book"/agent manual with pointers to avoid common pitfalls and oversights. Agent spiral -> bad framing? Recipe or pointer would help? Create manual search tool?
-- [ ] Operator layers should have deactivate button also when they have NNs loaded
-- [ ] Is there a latent framing error that led to operator layers not having activation buttons when NN loaded?
-- [ ] Any layer which does not take a type of data reaching it should just let it pass through (i.e., dimensionality mismatch)
-- [ ] Audio output should not pass audio on, from there it is directed to output
 - [ ] make recordings immediately appear on peers as they are being made
-- [ ] Wrong-width models should pass latents through
 - [ ] Agent should tend not test things out, just get back to the user ASAP
-- [ ] Contiguous blocks should not send stop to model?
-- [ ] Everything should always zoom?
 - [ ] Need to be able to scroll buttons at top of agent window so I can still reach the history for example
+- [ ] Agent couldn't find asset at first
+- [x] 🌊 hint arrows should be able to target canvas elements
+- [x] 🌊 On brave when I two finger scroll on a non-scrolling element it weirdly pushes the whole page up and down
+- [x] 🌊 fulldim Unexplored use the godot algo, because exploration tends outwards anyway
+- [x] 👑 Does a peer avoid reading the entire module when they add a module a user added by clicking add in the library?
+- [x] 🌊 Folder drops: dropping a folder also reads its subfolders and skips hidden files, see Brave imp. Also can we retain folder structure if files are dropped
+- [x] 🌊 Arm button was invented in null fang, but it should be included in (unhooked) with timeline module
+- [x] 👑 Agents often put things in pills when I would prefer them on the canvas. The pills are more for meta stuff, how could we express the distinction? See Brave session. Also agents have trouble removing their own pills when they have added them.
+- [x] 🌊 Fulldim pin node should land right underneath connection node, same centre.
+- [x] 🌊 When the user drags a node out from the palette should see the node as it is being dragged out. Also show an image of them to drag from
+- [x] 🌊 When creating a connection node by dragging it should be created on top of the node drawn from (the active node), so that when the user starts interpolating it starts from the current value instead of jumping to the midpoint as the first thing.
+- [x] 🌊 The "mapping" mechanic should already be present in the module, just not hooked to anything, see Brave imp. Creating a mapping to a connection node creates a pin node like in fulldim original
+- [x] 🌊 F key toggle follow in timeline module
+- [x] 🌊 Merge S and M key behaviour from Brave to clip module. 
+- [x] 👑 Also, if clips line up exactly and are exactly continguous, the vector stream should continue without "stop" being sent to a model. Does the clips module carry the sense of sending "end of vector stream" in such a way that this can be integrated?
+- [x] 🌊 Add clip stretching (see Brave imp) to clips module, but have a right-click menu where you have to enable "clip stretching" to turn it on for a clip
+- [x] 👑 If I'm hovering somewhere and zoom such that the cursor type should change, it doesn't change until I move the cursor. Can cursor type also update when pinch zooming?
+- [ ] “Export” function which creates a static read-only web page which could be imported again. How to handle custom code in terms of what to disable?

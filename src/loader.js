@@ -10,7 +10,9 @@
 //   finalize(stage)  dispose the replaced instances      — or —
 //   rollback(stage)  make the old instances current again and dispose the new ones
 //
-// Old instances are never disposed before finalize, so rollback needs no re-evaluation.
+// Old instances are never disposed before finalize, so rollback needs no re-evaluation. In between, `leaving` holds
+// them: what they registered (live/lib/registry.js) doesn't count, so a check sees the page as it will be.
+import { signal } from '@preact/signals';
 import { transform } from 'sucrase';
 import { init as initLexer, parse as parseImports } from 'es-module-lexer';
 import { reportError, errorText } from './errors.js';
@@ -35,6 +37,8 @@ export function normalizePath(p) {
 
 const dirname = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 
+const replacedBy = (stage) => [...stage.prev.values()].filter((r) => stage.next.get(r.path) !== r);
+
 export class Loader {
   constructor({ vendor, entry = 'main.jsx' }) {
     this.vendor = vendor; // { specifier: moduleNamespace }
@@ -44,6 +48,8 @@ export class Loader {
     this.vendorUrls = new Map();
     this.urlToPath = new Map();
     this.swapListeners = new Set();
+    this.evaluating = null; // the record whose module is being evaluated: the owner of what it registers
+    this.leaving = signal(new Set()); // records replaced or removed by a swap that isn't final yet
     this.ready = initLexer;
     globalThis.__redaw = globalThis.__redaw || {};
     globalThis.__redaw.vendor = vendor;
@@ -264,11 +270,14 @@ export class Loader {
         code += `\n//# sourceURL=live:///${path}`;
         record.url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
         this.urlToPath.set(record.url, path);
+        this.evaluating = record;
         record.ns = await import(/* @vite-ignore */ record.url);
         next.set(path, record);
         created.push(record);
       } catch (err) {
         addError(path, err);
+      } finally {
+        this.evaluating = null;
       }
     }
     // Keep loaded-but-unaffected modules that the walk did not reach (should be rare).
@@ -282,6 +291,7 @@ export class Loader {
   activate(stage) {
     this._swapCss(stage.prev, stage.next);
     this.records = stage.next;
+    this._leaving(replacedBy(stage));
     this._emit();
   }
 
@@ -289,12 +299,22 @@ export class Loader {
     this._swapCss(stage.next, stage.prev);
     this.records = stage.prev;
     this._dispose(stage.created);
+    this._leaving([]);
     this._emit();
   }
 
   finalize(stage) {
-    const replaced = [...stage.prev.values()].filter((r) => stage.next.get(r.path) !== r);
-    this._dispose(replaced);
+    this._dispose(replacedBy(stage));
+    this._leaving([]);
+  }
+
+  /** Sets `leaving`. Effects that read it run right here: one that throws must not stop the swap half-way. */
+  _leaving(records) {
+    try {
+      this.leaving.value = new Set(records);
+    } catch (err) {
+      reportError(err, 'loader');
+    }
   }
 
   _emit() {

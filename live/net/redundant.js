@@ -25,7 +25,7 @@ import * as db from '../lib/db.js';
 import * as changes from './changes.js';
 import * as bundles from './bundles.js';
 import * as session from './session.js';
-import { isOriginal } from './modules.js';
+import { isOriginal, knownModule } from './modules.js';
 import { outdated } from './base.js';
 import { complete, APIError } from '../chat/llm.js';
 
@@ -96,6 +96,8 @@ function textCheck(c, all) {
   if (inBase) return { v: 'redundant', by: 'text', reason: 'all its edits are in the base' };
   const twin = all.find((d) => d.id !== c.id && (d.at ?? 0) > (c.at ?? 0) && content(d) === content(c));
   if (twin) return { v: 'redundant', by: 'duplicate', reason: `same edits as “${twin.name}”` };
+  // Another version of a module we know: modules aren't in the base, so no agent has to read it whole to say so.
+  if (c.module && knownModule(c.module.id)) return { v: 'no', by: 'text', reason: `another version of the module ${c.module.id}, which isn't in the base` };
   return null;
 }
 

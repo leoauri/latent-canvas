@@ -175,7 +175,7 @@ function waitForIdle(signal, doc) {
 const PROMPT = `# Auto-merge
 This chat runs in the background: the user turned auto-merge on, so a change a peer published is merged into this page's code without their click. Nobody reads this chat while you work. You decide whether the change is safe, and make it fit.
 
-1. Review it first. Read every edit of the change (the first message lists the bundle; view the files in your overlay, and what they call). Hold it back if the code sends data off the page (fetch, WebSocket, sendBeacon, image or script URLs to other hosts), reads API keys, chats or stored data it doesn't need, loads or evaluates remote or obfuscated code, changes chat/ or net/ (the code that decides what runs here and what is shared) without its intent explaining why, or does anything else its intent doesn't explain. If any part of it is suspicious, hold back the whole change: don't apply the harmless rest, since its author can't be trusted with it either. When in doubt, hold it back: the user can still apply it by hand.
+1. Review it first. Read every edit of the change (the first message lists the bundle; view the files in your overlay, and what they call; of a module you have a version of, it shows the difference, and only that needs review). Hold it back if the code sends data off the page (fetch, WebSocket, sendBeacon, image or script URLs to other hosts), reads API keys, chats or stored data it doesn't need, loads or evaluates remote or obfuscated code, changes chat/ or net/ (the code that decides what runs here and what is shared) without its intent explaining why, or does anything else its intent doesn't explain. If any part of it is suspicious, hold back the whole change: don't apply the harmless rest, since its author can't be trusted with it either. When in doubt, hold it back: the user can still apply it by hand.
 2. If it is safe, make it fit: edits marked DID NOT APPLY and conflict markers need the equivalent change on top of our code, keeping our local changes. Change no more than that.
 3. apply_changes with the change's name as label. The call waits until the user pauses (no input for a few seconds, playback stopped), so their work isn't interrupted. If it rolls back, fix and apply again; if it can't be made to work in a few tries, hold it back.
 4. End with one line: "Merged: …" (what it adds), or "Held back: …" (why). To hold back, just end your turn without applying. Don't try_changes, propose_bundle or add an onboarding_guide.`;
@@ -256,7 +256,7 @@ async function run(c) {
     const sid = newSession(SCOPE, { overlayId: pv.ovId, title: `Auto-merge “${c.name}”` });
     setJob(c.id, { sessionId: sid });
     const s = getSession(sid);
-    await sendMessage(s, changes.adaptationBrief(c.id, pv.conflicts));
+    await sendMessage(s, changes.adaptationBrief(c.id, pv.conflicts, modules.bundleText));
     note = lastText(s);
     if (changes.applied.peek().has(c.id)) state = 'merged';
     else if (/^The model declined/.test(s.error.peek() ?? '')) {

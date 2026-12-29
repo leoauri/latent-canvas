@@ -151,7 +151,8 @@ session when wanted. `modules/README.md` describes the format and how to write o
   share one with `propose_bundle`, which you approve.
 - **Peers** get a module as a published change that carries its code, so they don't need the same library. With
   Auto-merge on, one that is exactly as their own library has it and applies cleanly is applied without a review
-  by an agent; anything else is reviewed like every change. A module changed before it was published is
+  by an agent; anything else is reviewed like every change. Of a module they have in some version (in the session, else
+  in their library), the agent gets only the difference, found by comparing the code; of an unknown one, all of it. A module changed before it was published is
   labelled as modified.
 
 Before modules, the base had a timeline with clips, masks and a layer stack (git tag `pre-modules`). Sessions
@@ -211,7 +212,8 @@ written for that base. New sessions are stamped with the generation of the base 
   connected to what is up to modules.
 - Floating windows (draggable, resizable, collapsible, persisted, scroll positions inside them included) are shared: register a kind with `registerWindowKind(kind, { render })` from `live/ui/FloatingWindow.jsx` at import time, export the returned function as (or call it from) `dispose()`, and open windows with `openWindow(kind, props)` from `live/ui/windows.js`. See the comment at the top of `windows.js`.
 - To point users at something new, use the guide library in `live/ui/guide/guide.js`
-  (`showGuide`, `checkGuide`; the comment at its top describes steps and navigation). Mark
+  (`showGuide`, `checkGuide`; the comment at its top describes steps and navigation). It points at elements,
+  and at things drawn on the canvas whose item has `locate` (`live/app/canvas/items.js`). Mark
   view-only controls (tabs, disclosures) `data-inert` so a guide may click them to navigate.
 - State that everyone in a session should see goes through `shared(key, signal, opts)` from `live/net/shared.js` instead of `db.sync`; name user-level changes with `act(label, fn)` so they show up as one undoable action. See Multiplayer.
 
@@ -265,7 +267,8 @@ connected, undo recent actions, switch between sessions or join one from a link.
   rewound.
 - **Files** (`net/blobs.js`): large data (models, audio, latents) is stored by content hash in the
   browser's private file system (OPFS) and fetched from peers that have it, in chunks that are
-  verified and resumable.
+  verified and resumable. A dropped folder is read with its subfolders (hidden files are skipped); each file keeps
+  its own name, and the folder it came from next to it, by which the Assets window groups.
 
 `npm run stress` (`e2e/stress.mjs`) runs many peers through edit storms, races, partitions, reloads, concurrent code
 changes and malformed writes. `e2e/stress/README.md` lists what each phase tries to break.

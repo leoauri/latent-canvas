@@ -57,6 +57,61 @@ export function isOriginal(change) {
   }
 }
 
+const same = (a, b) => canonical([a]) === canonical([b]);
+const listed = (paths) => paths.map((p) => p.replace(/^modules\/[^/]+\//, '')).join(', ');
+
+/** The version of module `id` a peer's can be compared with: the session's (as it runs now), else the library's; or null. */
+function ownVersion(id) {
+  const root = rootOf(id);
+  const m = vfs.modules.get(id);
+  const files = new Map([...vfs.committedSources()].filter(([p]) => p.startsWith(root)));
+  if (files.size) return { files, edits: m?.edits.filter((f) => !editsGone({ edits: [f] }).length) ?? [], version: m?.version, where: "this session's code" };
+  const lib = inLibrary(id);
+  return lib && { files: new Map(lib.files.map((f) => [root + f.path, f.source])), edits: lib.edits, version: lib.version, where: "your library's copy" };
+}
+export const knownModule = (id) => !!ownVersion(id);
+
+/**
+ * What an agent has to read of a published bundle (adaptationBrief). Of a module we have some version of, only the
+ * difference: its unchanged code is ours already. The change's claim only picks what to compare with; what is left
+ * out was compared. failures: its edits that don't apply here.
+ */
+export function bundleText(c, failures = []) {
+  const own = c.module && ownVersion(c.module.id);
+  if (!own) return changes.wholeBundle(c, failures);
+  const name = JSON.stringify(c.name);
+  const { id } = c.module, root = rootOf(id), original = isOriginal(c);
+  const out = [], equal = [], fresh = [];
+  for (const f of c.patch) {
+    const bad = failures.filter((x) => x.path === f.path);
+    const have = own.files.get(f.path);
+    if (f.create != null && f.create === have) equal.push(f.path);
+    else if (!bad.length && own.edits.some((e) => same(e, f))) equal.push(f.path);
+    else if (original && !bad.length) fresh.push(f.path);
+    else if (f.create != null && have !== undefined) {
+      const diff = vfs.lineDiff(have, f.create), whole = f.create.length < diff.length; // rewritten: the new text alone is shorter
+      const notes = [bad.length && `DID NOT APPLY: ${bad[0].reason}`, whole && 'rewritten, here whole'].filter(Boolean).join('; ');
+      out.push(`--- ${f.path}${notes && ` (${notes})`}\n${whole ? f.create.replace(/^/gm, '+') : diff}`);
+    } else out.push(changes.formatPatch([f], bad));
+  }
+  const brought = new Set(c.patch.map((f) => f.path));
+  const gone = [...own.files.keys()].filter((p) => p.startsWith(root) && !brought.has(p));
+  const goneEdits = own.edits.filter((f) => !brought.has(f.path)).map((f) => f.path);
+  const lib = original && inLibrary(id);
+  const copy = original ? "your library's copy" : own.where;
+  if (!out.length && !gone.length && !goneEdits.length)
+    return `The bundle ${name} is the module ${id} ${(lib || own).version ?? ''}, identical to ${copy} (compared, not claimed): its code isn't repeated here.`;
+  return [
+    `The bundle ${name} brings the module ${id}. ${original ? `It is identical to your library's copy, version ${lib.version} (compared, not claimed; module_library shows it).` : `It says it is version ${JSON.stringify(c.module.version)}.`}`,
+    out.length || !original ? `Below is only how it differs from ${own.where}${own.version ? ` (version ${own.version})` : ''}: line diffs (- ours, + theirs), new files whole. What matched is already in your overlay.` : '',
+    ...out,
+    equal.length ? `Identical to ${own.where}: ${listed(equal)}.` : '',
+    fresh.length ? `Not in ${own.where}, as in your library: ${listed(fresh)}.` : '',
+    gone.length ? `Files ${own.where} has and it doesn't: ${listed(gone)}.` : '',
+    goneEdits.length ? `Edits to other files ${own.where} has and it doesn't: ${goneEdits.join(', ')}.` : '',
+  ].filter(Boolean).join('\n');
+}
+
 /** "module timeline 1.0", "based on module timeline 1.0, modified", … for a change that carries a module, or null. */
 export function moduleLabel(change) {
   const m = change.module;

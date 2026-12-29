@@ -8,21 +8,24 @@
 //   pills.all()                                                // reactive: [{ id, ...value }]
 //
 // Per id the newest registration counts: a hot reload evaluates the new module before disposing the
-// old one, and a rollback disposes the new one, which brings the old one back.
-import { persist } from '@live/runtime';
+// old one, and a rollback disposes the new one, which brings the old one back. What a module registered while it
+// was evaluated doesn't count once it is replaced or deleted, also before that is final and it is disposed (a
+// check, a trial), and counts again if the swap is taken back.
+import { persist, loader } from '@live/runtime';
 
 export function registry(name) {
-  const entries = persist(`registry.${name}`, []); // [{ id, value }], oldest first
+  const entries = persist(`registry.${name}`, []); // [{ id, value, owner }], oldest first
   return {
     /** Registers `value` under `id`; returns the function that takes it out again. */
     add(id, value) {
-      const entry = { id, value };
+      const entry = { id, value, owner: loader.evaluating ?? null };
       entries.value = [...entries.peek(), entry];
       return () => (entries.value = entries.peek().filter((e) => e !== entry));
     },
     /** What is registered, by `order` (default 0), then id. */
     all() {
-      const newest = new Map(entries.value.map((e) => [e.id, e.value]));
+      const leaving = loader.leaving?.value;
+      const newest = new Map(entries.value.filter((e) => !leaving?.has(e.owner)).map((e) => [e.id, e.value]));
       return [...newest].map(([id, value]) => ({ ...value, id })).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.id < b.id ? -1 : 1));
     },
   };

@@ -21,7 +21,7 @@ import * as session from './session.js';
 import * as bundles from './bundles.js';
 import * as redundant from './redundant.js';
 import * as automerge from './automerge.js';
-import { moduleLabel } from './modules.js';
+import { moduleLabel, bundleText, refresh } from './modules.js';
 import { outdated } from './base.js';
 import { showGuide, dismissGuide, activeGuide } from '../ui/guide/guide.js';
 import './net.css';
@@ -274,7 +274,8 @@ function ChangeItem({ c, trial }) {
       if (!start) throw new Error('the chat has no startAgentTask() yet (chat/tasks.js or chat/store.js); adapt it from a chat by hand for now');
       const r = pv ?? (await changes.preview(c.id));
       setPv(r);
-      await start({ title: `Adapt “${c.name}”`, overlayId: r.ovId, prompt: changes.adaptationBrief(c.id, r.conflicts) });
+      if (c.module) await refresh(); // the brief compares it with our library's copy
+      await start({ title: `Adapt “${c.name}”`, overlayId: r.ovId, prompt: changes.adaptationBrief(c.id, r.conflicts, bundleText) });
       setMsg({ text: 'Handed to an agent in the chat.' });
     });
 

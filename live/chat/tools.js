@@ -96,7 +96,7 @@ export const tools = [
       check: {
         type: 'string',
         description:
-          'Optional async JS body run after the swap (same scope as eval_js: modules(path), vfs, loader, vendor, runtime, document). Throw to fail the transaction, e.g. `if (!document.querySelector(".counter")) throw new Error("counter not rendered")`. The change is committed only after the check passes, so vfs.read(path) still gives the code from before it: check the running modules and the page, not the source.',
+          'Optional async JS body run after the swap (same scope as eval_js: modules(path), vfs, loader, vendor, runtime, document). Throw to fail the transaction, e.g. `if (!document.querySelector(".counter")) throw new Error("counter not rendered")`. The change is committed only after the check passes, so vfs.read(path) still gives the code from before it: check the running modules and the page, not the source. Pills, canvas items and other registry entries of code you replaced or deleted are gone by then; the rest of its dispose() (its listeners, timers, window kinds, elements it put in the page itself) runs only after the check passed, so don\'t check that those are gone: look with eval_js afterwards.',
       },
       include_console_errors: {
         type: 'boolean',
@@ -177,10 +177,19 @@ export const tools = [
   ),
   custom(
     'onboarding_guide',
-    'A tiny "this is new" guide: arrows with a few words pointing at controls. With a bundle waiting for approval it is attached to it: shown to the user when your turn ends, and to peers who preview the published change (add one when a bundle brings visible controls). Without a bundle it is shown right away, for this page only: use it only when a new control of yours might be missed. It is checked now (each step resolved in the live page, windows opened and closed again) and the result says per step what it found; fix steps that fail. Steps (1-4 is best, max 6), all shown at once: { target: CSS selector or list (first visible match), text: 3-10 words, side?: top|bottom|left|right, open?: { window: kind, props?, match? } (look inside a floating window of that kind; one is opened if none is: windows are local UI, so this has no side effects), within?: selector to search in, click?: selector(s) of inert navigation to click first (only [role=tab], summary, [aria-expanded] or [data-inert]; mark your own view-only toggles data-inert), fallback?: { target, text } }. Never cause side effects to show something: when the new thing only exists after a real action (e.g. adding an item), point a fallback at the nearest inert element that would do it (the button) and say in 5-10 words what would happen. Give your new elements stable class names so selectors stay valid.',
+    'A tiny "this is new" guide: arrows with a few words pointing at controls. With a bundle waiting for approval it is attached to it: shown to the user when your turn ends, and to peers who preview the published change (add one when a bundle brings visible controls). Without a bundle it is shown right away, for this page only: use it only when a new control of yours might be missed. It is checked now (each step resolved in the live page, windows opened and closed again) and the result says per step what it found; fix steps that fail. Steps (1-4 is best, max 6), all shown at once: { target: CSS selector, or { canvas: "<canvas item id>", find?: "<what>" } for something drawn on the canvas (find: what that item\'s locate(what) takes, see its instructions; without it the first of its bounds; the arrow follows it, and the view moves there if it is out of view), or a list (first visible match), text: 3-10 words, side?: top|bottom|left|right, open?: { window: kind, props?, match? } (look inside a floating window of that kind; one is opened if none is: windows are local UI, so this has no side effects), within?: selector to search in, click?: selector(s) of inert navigation to click first (only [role=tab], summary, [aria-expanded] or [data-inert]; mark your own view-only toggles data-inert), fallback?: { target, text } }. Never cause side effects to show something: when the new thing only exists after a real action (e.g. adding an item), point a fallback at the nearest inert element that would do it (the button) and say in 5-10 words what would happen. Give your new elements stable class names so selectors stay valid.',
     {
       title: { type: 'string', description: 'Short name of the feature, shown as "New: <title>".' },
-      steps: { type: 'array', items: { type: 'object' } },
+      steps: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            target: { description: 'CSS selector, { canvas, find? }, or a list of up to 4 of them.' },
+            text: { type: 'string' },
+          },
+        },
+      },
     },
     ['steps'],
   ),
