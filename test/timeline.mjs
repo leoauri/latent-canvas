@@ -695,7 +695,7 @@ async function main() {
     C.addClip({ id: 'k', t: 3, y: 400, h: 40, rate: 10, dim: 2, data: ramp(10, 2) });
     log.off = cursorAt(400, 501);
     C.updateClip('k', { stretch: true });
-    log.cursors = [cursorAt(400, 501), cursorAt(352, 501), cursorAt(400, 520)];
+    log.cursors = [cursorAt(400, 501), cursorAt(352, 501), cursorAt(352, 520), cursorAt(400, 520)];
     drag([[400, 501]]);
     log.placed = [warp(), map()];
     drag([[400, 501], [420, 501]]); // its data stretches from the start, and is pushed off at the end
@@ -704,8 +704,8 @@ async function main() {
     log.two = [warp(), map()];
     log.pieces = C.piecesOf(k()).length;
     drag([[370, 501], [100, 501]]);
-    log.edge = warp()[0][0]; // up to the clip's edge, not further
-    drag([[350, 501]]);
+    log.edge = [warp()[0][0], C.skipOf(k()), k().length, k().t]; // past the clip's edge, which goes along
+    drag([[100, 501]]);
     log.removed = warp();
     pointer('down', 380, 501); pointer('move', 390, 501); pointer('cancel', 390, 501);
     log.cancelled = warp();
@@ -737,13 +737,67 @@ async function main() {
     T.seek(2.4);
     return log;`);
   const wantStretched = {
-    off: 'grab', cursors: ['crosshair', 'ew-resize', 'grab'], placed: [[[5, 5]], '0,1,2,3,4,5,6,7,8,9'],
-    right: [[[7, 5]], '0,0,1,2,2,3,4,5,6,7', 'col-resize'], two: [[[2, 2.86], [7, 5]], '0,1,2,3,3,4,4,5,6,7'], pieces: 3, edge: 0, removed: [[7, 5]], cancelled: [[7, 5]],
+    off: 'grab', cursors: ['crosshair', 'crosshair', 'ew-resize', 'grab'], placed: [[[5, 5]], '0,1,2,3,4,5,6,7,8,9'],
+    right: [[[7, 5]], '0,0,1,2,2,3,4,5,6,7', 'col-resize'], two: [[[2, 2.86], [7, 5]], '0,1,2,3,3,4,4,5,6,7'], pieces: 3, edge: [-25, -25, 35, 0.5], removed: [[7, 5]], cancelled: [[7, 5]],
     turnedOff: [[[7, 5]], '0,1,2,3,4,5,6,7,8,9', 'grab', 1], old: [true, '0,0,1,2,2,3,4,5,6,7'], last: [[], true], broken: '0,1,2,3,4,5,6,7,8,9', low: 'grab',
     replaced: false, whole: '5,6,7,8,9,10,10,11,12,12,13,14,14,15,16,16,17,18,18,19', times: true, halves: true, trimmed: true,
   };
   for (const k in wantStretched) if (JSON.stringify(stretched[k]) !== JSON.stringify(wantStretched[k])) fail(`stretching: ${k} should be ${JSON.stringify(wantStretched[k])}`, stretched);
   step('stretching: handles, on and off, old clips, playback, split and trimmed');
+
+  // Clip k is at 350..450 px, 10 px per vector. Presses at y 501 are on its top edge, at 520 on its sides.
+  const reached = await run('A', `${PLAYED}
+    const log = {}, k = () => C.clipById('k'), shape = () => [Math.round(k().t * 1000) / 1000, C.skipOf(k()), k().length];
+    const map = () => Array.from({ length: k().length }, (_, i) => C.vectorAt(k(), C.skipOf(k()) + i)).join();
+    const fresh = (warp) => { clear(); C.addClip({ id: 'k', t: 3, y: 400, h: 40, rate: 10, dim: 2, data: ramp(10, 2) }); C.updateClip('k', { stretch: true, warp }); };
+    T.follow.value = false;
+    fresh();
+    drag([[400, 501], [430, 501]]); // pushes three vectors off the end
+    log.pushed = [shape(), map()];
+    drag([[448, 520], [900, 520]]); // the end dragged out, as far as there is anything
+    log.end = [shape(), map()];
+    C.updateClip('k', { stretch: false });
+    log.off = [shape(), map()];
+    fresh();
+    drag([[400, 501], [370, 501]]); // and off the start
+    log.pushedStart = [shape(), map()];
+    drag([[352, 520], [10, 520]]);
+    log.start = [shape(), map()];
+    fresh([{ at: 5.5, from: 5 }]); // half a vector: also then the last one can be shown
+    C.trimClip(k(), 'end', 9);
+    log.half = [shape(), map()];
+    fresh();
+    drag([[448, 501], [500, 501]]); // a handle on the end, with none to stretch against: the data slides
+    log.slid = [shape(), k().warp];
+    fresh();
+    drag([[352, 501]]);
+    drag([[448, 501], [548, 501]]); // one on both ends: stretched to twice the length
+    log.twice = [shape(), map()];
+    pointer('down', 550, 501); pointer('move', 700, 501); pointer('cancel', 700, 501);
+    log.cancelled = shape();
+    // Longer than its data, from a negative skip: split in two, it still plays as one.
+    fresh([{ at: -4, from: 0 }, { at: 16, from: 10 }]);
+    C.trimClip(k(), 'start', -9);
+    C.trimClip(k(), 'end', 9);
+    log.both = [shape(), map()];
+    const whole = await played(2.5, 1);
+    log.whole = whole.map(([i]) => i).join();
+    const right = C.splitClip('k', 2); // the seam where the places are still negative
+    log.halves = JSON.stringify(await played(2.5, 1)) === JSON.stringify(whole);
+    log.joined = L('modules/clips/joins.js').joins(C.clips.peek()).get(right)?.id;
+    clear();
+    T.follow.value = true;
+    T.seek(2.4);
+    return log;`);
+  const twice = '0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9';
+  const wantReached = {
+    pushed: [[3, 0, 10], '0,0,1,1,2,3,3,4,5,6'], end: [[3, 0, 13], '0,0,1,1,2,3,3,4,5,6,7,8,9'], off: [[3, 0, 10], '0,1,2,3,4,5,6,7,8,9'],
+    pushedStart: [[3, 0, 10], reached.pushedStart[1]], start: [[2.7, -3, 13], `0,1,2,${reached.pushedStart[1]}`],
+    half: [[3, 0, 11], '0,0,1,2,3,4,5,6,7,8,9'], slid: [[3, 0, 15], [{ at: 15, from: 10 }]], twice: [[3, 0, 20], twice], cancelled: [3, 0, 20],
+    both: [[2.6, -4, 20], twice], whole: twice, halves: true, joined: 'k',
+  };
+  for (const k in wantReached) if (JSON.stringify(reached[k]) !== JSON.stringify(wantReached[k])) fail(`stretching past the edges: ${k} should be ${JSON.stringify(wantReached[k])}`, reached);
+  step('stretching past the edges: what is pushed off can be shown, handles on the ends, longer than the data');
 
   const located = await run('A', `
     const { locate } = L('app/canvas/items.js').canvasItems().find((i) => i.id === 'clips'), was = C.selection.value;
@@ -791,6 +845,13 @@ async function main() {
   if (odd.join() !== 'false,2') fail('values it does not know', odd);
   await run('A', `C.updateClip('p', { muted: undefined, stretch: undefined, warp: undefined });`);
   step('a peer gets stretching and muting');
+
+  await run('A', `C.addClip({ id: 'long', t: 9, y: 900, rate: 10, dim: 2, data: ramp(10, 2) }); C.updateClip('long', { warp: [{ at: -4, from: 0 }, { at: 16, from: 10 }], stretch: true }); C.trimClip(C.clipById('long'), 'start', -9); C.trimClip(C.clipById('long'), 'end', 9);`);
+  const peerLong = await run('B', `const c = await until(() => { const c = C.clipById('long'); return c?.length === 20 && c; }); return [Math.round(c.t * 1000) / 1000, c.skip, C.vectorAt(c, -4), C.vectorAt(c, 15)];`);
+  if (peerLong.join() !== '8.6,-4,0,9') fail('the peer gets a clip longer than its data', peerLong);
+  await run('A', `C.removeClips(['long']);`);
+  await run('B', `await until(() => !C.clipById('long'));`);
+  step('a peer gets a clip stretched out past its data');
 
   // ---- a latent file from the assets, of a clip that is gone; other files are left to the canvas
   const dropped = await run('A', `

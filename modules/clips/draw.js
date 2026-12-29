@@ -67,9 +67,9 @@ export function clipAt(p) {
 
 /** A stretch handle's size around the clip's top edge, in clip heights. */
 export const HANDLE = { half: 0.18, up: 0.22, down: 0.12 };
-/** The handles of a clip that show, each with its index in the warp and its place on the screen, px. */
+/** The handles of a clip that show (those beyond its edges only while it is selected), each with its index in the warp and its place on the screen, px. */
 export const handlesOf = (c, b) =>
-  (warpOf(c) ?? []).map((m, index) => ({ index, at: m.at, x: b.x + ((m.at - skipOf(c)) / c.length) * b.w })).filter((m) => m.at >= skipOf(c) && m.at <= skipOf(c) + c.length);
+  (warpOf(c) ?? []).map((m, index) => ({ index, at: m.at, x: b.x + ((m.at - skipOf(c)) / c.length) * b.w })).filter((m) => selection.value.includes(c.id) || (m.at >= skipOf(c) && m.at <= skipOf(c) + c.length));
 
 function drawHandles(ctx, c, b) {
   const half = HANDLE.half * b.h, top = b.y - HANDLE.up * b.h;
@@ -78,6 +78,10 @@ function drawHandles(ctx, c, b) {
   ctx.lineWidth = 0.03 * b.h;
   for (const { x } of handlesOf(c, b)) {
     ctx.beginPath();
+    if (x < b.x || x > b.x + b.w) {
+      ctx.moveTo(x < b.x ? b.x : b.x + b.w, b.y);
+      ctx.lineTo(x, b.y);
+    }
     ctx.moveTo(x, b.y);
     ctx.lineTo(x, b.y + b.h);
     ctx.stroke();
@@ -110,6 +114,7 @@ export function drawClips(ctx, v, { w, h }, { hover, marquee, cut }) {
   const chosen = new Set(selection.value), outlined = [], handled = [];
   for (const c of clips.value) {
     const b = boxOf(c, v);
+    if (c.length && warpOf(c)) handled.push([c, b]);
     if (!c.length || b.x > w || b.x + b.w < 0 || b.y > h || b.y + b.h < 0) continue;
     // Only the part in view, and cell by cell when zoomed in, so that the clip's rate can be seen.
     const joint = (at) => (at <= 0 || at >= 1 ? b.x + at * b.w : Math.round(b.x + at * b.w)); // whole pixels: no seams
@@ -124,7 +129,6 @@ export function drawClips(ctx, v, { w, h }, { hover, marquee, cut }) {
       ctx.fillStyle = 'rgba(205, 205, 210, 0.85)';
       ctx.fillRect(b.x, b.y, b.w, b.h);
     }
-    if (warpOf(c)) handled.push([c, b]);
     if (chosen.has(c.id) || c.id === hover) outlined.push([b, chosen.has(c.id)]);
   }
   for (const [b, on] of outlined) {

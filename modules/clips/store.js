@@ -14,17 +14,25 @@ export const heightOf = (c) => c.h ?? NEW_HEIGHT;
 /** How many of its vectors are hidden before the first one that shows. */
 export const skipOf = (c) => c.skip ?? 0;
 const total = (c) => c.data.length / c.dim;
-const isWarp = (w) => Array.isArray(w) && w.length > 0 && w.every((m, i) => Number.isFinite(m?.at) && Number.isFinite(m.from) && (i ? m.at > w[i - 1].at && m.from > w[i - 1].from : m.at >= 0 && m.from >= 0));
+const isWarp = (w) => Array.isArray(w) && w.length > 0 && w.every((m, i) => Number.isFinite(m?.at) && Number.isFinite(m.from) && (i ? m.at > w[i - 1].at && m.from > w[i - 1].from : m.from >= 0));
 /** Whether stretching is on for a clip. One with a warp that doesn't say is from before it could be turned off: on. */
 export const stretches = (c) => (typeof c.stretch === 'boolean' ? c.stretch : isWarp(c.warp));
 /** The warp in effect, or null: none, turned off, or not one this code can read. */
 export const warpOf = (c) => (stretches(c) && isWarp(c.warp) ? c.warp : null);
+/** The places where a clip's data begins and ends, whole vectors: 0 and its length, or where the warp puts them: further out, or further in with a handle on the very end. */
+function reachOf(c) {
+  const n = total(c), warp = warpOf(c);
+  if (!warp) return [0, n];
+  const first = warp[0], last = warp.at(-1);
+  const lo = Math.ceil(first.at - first.from - 1e-6), hi = Math.ceil(last.at + n - last.from - 1e-6); // both up: vectorAt rounds down, so this is from the first vector to the last
+  return [first.from > 0 ? Math.min(0, lo) : lo, last.from < n ? Math.max(n, hi) : hi];
+}
 /** The place in a clip's data (fractional, in vectors) that is under place `at`, counted like skip. */
 export function sourceOf(c, at) {
   const warp = warpOf(c);
   if (!warp) return at;
   const n = total(c), first = warp[0], last = warp.at(-1);
-  const w = [{ at: 0, from: Math.max(0, first.from - first.at) }, ...warp, { at: n, from: Math.min(n, last.from + n - last.at) }], i = w.findIndex((m) => m.at > at);
+  const w = [{ at: Math.min(0, first.at - first.from), from: 0 }, ...warp, { at: Math.max(n, last.at + n - last.from), from: n }], i = w.findIndex((m) => m.at > at);
   if (i < 1) return i ? w.at(-1).from : 0;
   const a = w[i - 1], b = w[i];
   return Math.min(n, a.from + ((at - a.at) / (b.at - a.at)) * (b.from - a.from));
@@ -48,13 +56,13 @@ export const LATENT_TYPE = 'application/x-redaw-latents';
  * @property {number} rate    vectors per second
  * @property {number} dim     numbers per vector
  * @property {number} length  vectors that show and play
- * @property {number} [skip]  vectors of the data hidden before those (0 when missing)
+ * @property {number} [skip]  vectors of the data hidden before those (0 when missing; negative when stretched out past its start)
  * @property {Float32Array} data  all its vectors, one after the other, also those trimmed off either end.
  *   Never changed in place: a clip with other vectors gets a new array
  * @property {boolean} [stretch]  whether stretching is on: see stretches
  * @property {{ at: number, from: number }[]} [warp]  stretching: vector `from` of the data is at place `at`, both
  *   counted in vectors from the start of the data, linear in between. Beyond the outermost ones the data runs
- *   unstretched, its excess pushed off the side, or stretches from its end where it would leave a gap.
+ *   unstretched, its excess pushed off the side (trimming outwards shows it), or stretches from its end where it would leave a gap.
  *   Kept, without effect, while stretching is off
  * @property {boolean} [muted]  shows greyed out and sends nothing while the timeline plays
  * @property {boolean} [recording]  still growing: stays on this page, and isn't played, until this is gone
@@ -96,20 +104,25 @@ function load(hash, name) {
 }
 
 const isShape = (c) => [c?.t, c?.y, heightOf(c ?? {})].every(Number.isFinite) && heightOf(c) > 0 && Number.isFinite(c.rate) && c.rate > 0 && Number.isInteger(c.dim) && c.dim > 0 && c.dim <= 4096;
-// Two peers trimming opposite edges at once can add up to more than there is.
-const within = (c) => (skipOf(c) + c.length > total(c) ? { ...c, length: Math.max(0, total(c) - skipOf(c)) } : c);
+/** The clip cut to where it has data: less warp, or two peers trimming opposite edges at once, can leave it too long. */
+function within(c) {
+  const [lo, hi] = reachOf(c), skip = skipOf(c), end = skip + c.length;
+  if (!c.length || (skip >= lo && end <= hi)) return c;
+  const first = Math.max(lo, Math.min(hi - 1, skip));
+  return { ...c, t: c.t + (first - skip) / c.rate, skip: first, length: Math.max(first + 1, Math.min(hi, end)) - first };
+}
 const offs = [
   shared('clips', clips, {
     kind: 'list',
     label: 'edit clips',
     keepLocal: (c) => c.recording || !hashes.has(c.data),
-    valid: (c) => isShape(c) && Number.isInteger(c.length) && c.length >= 0 && Number.isInteger(skipOf(c)) && skipOf(c) >= 0 && typeof c.dataHash === 'string',
+    valid: (c) => isShape(c) && Number.isInteger(c.length) && c.length >= 0 && Number.isInteger(skipOf(c)) && typeof c.dataHash === 'string',
     encode: ({ data, recording, ...c }) => ({ ...c, dataHash: hashes.get(data) }),
     decode: ({ dataHash, ...c }, prev) => {
       if (prev && hashes.get(prev.data) === dataHash) return within({ ...c, data: prev.data });
       return load(dataHash, `clip ${c.id}.f32`).then((data) => {
-        if (data.length >= c.length * c.dim) return within({ ...c, data });
-        console.warn(`clips: ${c.id} is left out: its file is shorter than it says`);
+        if (data.length || !c.length) return within({ ...c, data });
+        console.warn(`clips: ${c.id} is left out: its file is empty`);
         return null;
       });
     },
@@ -134,12 +147,12 @@ export function addClip({ id = crypto.randomUUID(), t = 0, y = 0, h = newHeight(
   clips.value = [...clips.peek(), clip];
   return clip;
 }
-export const updateClip = (id, patch) => void (clips.value = clips.peek().map((c) => (c.id === id ? (patch.data || patch.dim ? fitted : (x) => x)({ ...c, ...patch }) : c)));
+export const updateClip = (id, patch) => void (clips.value = clips.peek().map((c) => (c.id === id ? (patch.data || patch.dim ? fitted : 'warp' in patch || 'stretch' in patch ? within : (x) => x)({ ...c, ...patch }) : c)));
 /** Moves the 'start' or 'end' edge of a clip dt seconds from where it is in `was`, by whole vectors, as far as its data goes. */
 export function trimClip(was, edge, dt) {
-  const skip = skipOf(was), end = skip + was.length, by = Math.round(dt * was.rate);
-  if (edge === 'end') return updateClip(was.id, { length: Math.max(skip + 1, Math.min(total(was), end + by)) - skip });
-  const first = Math.max(0, Math.min(end - 1, skip + by));
+  const [lo, hi] = reachOf(was), skip = skipOf(was), end = skip + was.length, by = Math.round(dt * was.rate);
+  if (edge === 'end') return updateClip(was.id, { length: Math.max(skip + 1, Math.min(hi, end + by)) - skip });
+  const first = Math.max(lo, Math.min(end - 1, skip + by));
   updateClip(was.id, { t: was.t + (first - skip) / was.rate, skip: first, length: end - first });
 }
 /**

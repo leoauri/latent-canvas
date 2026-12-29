@@ -3,11 +3,12 @@
 import { act } from '../../net/shared.js';
 import { view } from '../../app/canvas/view.js';
 import { xToTime } from '../timeline/axis.js';
-import { clips, heightOf, skipOf, sourceOf, stretches, updateClip, warpOf } from './store.js';
+import { bringToFront, clips, heightOf, selection, skipOf, sourceOf, stretches, updateClip, warpOf } from './store.js';
 import { boxOf, handlesOf, HANDLE } from './draw.js';
 
 const MIN_HEIGHT = 24; // px a clip has to be high on the screen for its handles to take presses
-const ABOVE = 7, BELOW = 5, CORNER = 6; // px around the edge where a handle can be placed; the corners trim
+const ABOVE = 7, BELOW = 5, BESIDE = 3; // px around the edge where a handle can be placed
+const SNAP = 6; // px from a clip's end within which a new handle goes exactly on it
 
 /** The clip whose top edge or handle is under p, and the index of the handle (-1: none), or null. */
 export function handleAt(p) {
@@ -25,9 +26,8 @@ export function handleAt(p) {
         if (d <= nearest) ((index = h.index), (nearest = d));
       }
     if (index >= 0) return { c, b, index };
-    if (p.sx < b.x || p.sx > b.x + b.w || p.sy < b.y - ABOVE || p.sy > b.y + b.h) continue;
-    const trims = p.sx < b.x + CORNER || p.sx > b.x + b.w - CORNER;
-    return p.sy > b.y + BELOW || trims ? null : { c, b, index };
+    if (p.sx < b.x - BESIDE || p.sx > b.x + b.w + BESIDE || p.sy < b.y - ABOVE || p.sy > b.y + b.h) continue;
+    return p.sy > b.y + BELOW ? null : { c, b, index };
   }
   return null;
 }
@@ -35,31 +35,41 @@ export function handleAt(p) {
 /** The gesture of a press at p on what handleAt found: places a handle, or takes the one there. A click on one removes it. */
 export function dragHandle({ c, b, index }, p) {
   const placed = index < 0, start = skipOf(c), end = start + c.length;
+  if (!selection.peek().includes(c.id)) selection.value = [c.id]; // handles beyond the edges only show on selected clips
+  bringToFront([c.id]);
   // Says that stretching is on: once its last handle is gone, a clip that only had a warp would count as off.
-  const put = (warp) => updateClip(c.id, { warp, stretch: true });
+  // The clip grows to reach a handle at place `at`.
+  const put = (warp, at = start) => {
+    const skip = Math.min(start, Math.floor(at));
+    updateClip(c.id, { warp, stretch: true, t: c.t + (skip - start) / c.rate, skip, length: Math.max(end, Math.ceil(at)) - skip });
+  };
   let warp = warpOf(c) ?? [];
   if (placed) {
-    const at = start + ((p.sx - b.x) / b.w) * c.length, handle = { at, from: sourceOf(c, at) };
+    const x = p.sx - b.x, edge = x < b.w / 2 ? start : end;
+    const snaps = Math.min(x, b.w - x) < SNAP && !warp.some((m) => m.at === edge);
+    const at = snaps ? edge : start + Math.max(0, Math.min(1, x / b.w)) * c.length, handle = { at, from: sourceOf(c, at) };
     warp = [...warp, handle].sort((x, y) => x.at - y.at);
     index = warp.indexOf(handle);
     act('add stretch handle', () => put(warp));
   }
-  const lo = warp[index - 1]?.at, hi = warp[index + 1]?.at, gap = Math.min(1, ((hi ?? end) - (lo ?? start)) / 4);
-  const min = Math.max(start, lo === undefined ? start : lo + gap), max = Math.min(end, hi === undefined ? end : hi - gap);
+  const lo = warp[index - 1]?.at ?? -Infinity, hi = warp[index + 1]?.at ?? Infinity, gap = Math.min(1, (hi - lo) / 4);
   let moving = false;
   return {
     move(q) {
       if (!moving && Math.abs(q.sx - p.sx) < 3) return;
       moving = true;
-      const at = Math.max(min, Math.min(max, warp[index].at + xToTime(q.x - p.x) * c.rate));
-      put(warp.map((m, i) => (i === index ? { ...m, at } : m)));
+      let at = Math.max(lo + gap, Math.min(hi - gap, warp[index].at + xToTime(q.x - p.x) * c.rate));
+      const whole = Math.round(at); // clips end on whole vectors
+      const { from } = warp[index], outermost = from <= 0 || from >= c.data.length / c.dim;
+      if ((at < start || at > end || outermost) && whole > lo && whole < hi) at = whole;
+      put(warp.map((m, i) => (i === index ? { ...m, at } : m)), at);
     },
     up() {
       if (moving || placed) return;
       const rest = warp.filter((_, i) => i !== index);
       act('remove stretch handle', () => put(rest.length ? rest : undefined));
     },
-    cancel: () => (moving || placed) && updateClip(c.id, { warp: c.warp, stretch: c.stretch }),
+    cancel: () => (moving || placed) && updateClip(c.id, { warp: c.warp, stretch: c.stretch, t: c.t, skip: c.skip, length: c.length }),
   };
 }
 

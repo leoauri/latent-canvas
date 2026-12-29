@@ -15,9 +15,12 @@ does the same: each half still has all the vectors. From code: `trimClip(clip, '
 **Stretching** is off until it is turned on for a clip: right-click it (Ctrl+click on a Mac) and tick *Clip stretching*; on a
 selected clip that goes for all selected ones. Then a click on the top edge places a handle, dragging a handle stretches what is
 between it and its neighbours, and a click on one removes it, all when zoomed in enough. An outer handle moved towards the clip's
-edge pushes vectors off that side; moved away from it, it stretches from the end of the data. The clip still sends vectors at its
+edge pushes vectors off that side: drag the edge out to show them. Moved away from it, it stretches from the end of the data.
+Dragged past the edge, a handle takes the edge along, so a clip can get longer than its data (and `skip` negative). A handle placed
+within 6 px of an end goes exactly on it; on the very start or end of the data, the clip ends there, also when it is moved inwards.
+Handles beyond the edges show while the clip is selected. The clip still sends vectors at its
 rate, each time the one then underneath. The handles are in `warp`, whether it is on in `stretch`: turned off, the clip shows and
-plays unstretched, and `warp` waits. A clip with a `warp` and no `stretch` counts as on. A clip given new vectors loses the warp.
+plays unstretched, cut back to its data, and `warp` waits. A clip with a `warp` and no `stretch` counts as on. A clip given new vectors loses the warp.
 
 So whatever looks up a clip's vectors by time asks `vectorAt(clip, skipOf(clip) + seconds * clip.rate)` (`store.js`).
 
