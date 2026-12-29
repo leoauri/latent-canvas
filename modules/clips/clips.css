@@ -3,3 +3,22 @@
   box-sizing: border-box;
   border: 2px dashed; /* right around the clip */
 }
+.clips-menu {
+  position: fixed;
+  z-index: calc(var(--z-preview) - 1); /* over windows */
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--chat-bg);
+  color: var(--fg);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  font: 13px system-ui, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.clips-menu button { all: unset; display: flex; padding: 5px 14px 5px 4px; border-radius: 5px; cursor: default; white-space: nowrap; }
+.clips-menu button:hover, .clips-menu button:focus { background: var(--user-bg); }
+.clips-menu-tick { width: 20px; text-align: center; }
+.clips-menu small { padding: 3px 14px 3px 24px; color: var(--muted); }

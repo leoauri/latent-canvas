@@ -9,7 +9,8 @@ const MIN_VECTORS = 4; // shorter takes are dropped: dragging the playhead while
 /**
  * Records along run `r` of the timeline, from where it is now, until the function it returns is called:
  *
- *   effect(() => { const r = run.value; if (r && armed.value) return record(r, { read, dim: 12, rate: 21.5, y: () => 100 }); });
+ *   // while armed and playing (modules/timeline/transport.js); this also brings up the Arm pill
+ *   addRecorder('mine', (r) => record(r, { read, dim: 12, rate: 21.5, y: () => 100 }));
  *
  *   read()  the vector there is now (an array of `dim` numbers), or null: then nothing is written, so end the take
  *   rate    vectors per second: that of the model the clip is for

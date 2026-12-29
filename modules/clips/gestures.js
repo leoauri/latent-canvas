@@ -1,23 +1,19 @@
-// Presses on the canvas: selecting, moving, trimming and copying clips, and the marquee.
+// Presses on the canvas: selecting, moving, trimming and copying clips, and the marquee. Those while a key is held are
+// in tools.js, those on the stretch handles in stretch.js.
 import { signal } from '@preact/signals';
 import { view } from '../../app/canvas/view.js';
 import { timeToX, xToTime } from '../timeline/axis.js';
+import { isMenuPress } from '../timeline/typing.js';
 import { clips, selection, duration, moveClips, removeClips, duplicateClips, bringToFront, heightOf, trimClip } from './store.js';
-import { boxOf } from './draw.js';
+import { boxOf, clipAt } from './draw.js';
+import { toolCursor, toolPress } from './tools.js';
+import { handleAt, dragHandle } from './stretch.js';
 
-const HIT_PAD = 3, DRAG_PX = 3;
+const DRAG_PX = 3;
 const EDGE_PX = 6, MIN_EDGED = 16; // narrower clips can only be moved: zoom in to trim them
 
 export const hover = signal(null); // clip id
 export const marquee = signal(null); // { x, y, w, h }, world
-
-function hit(p) {
-  const v = view.peek();
-  return clips.peek().findLast((c) => {
-    const b = boxOf(c, v);
-    return p.sx >= b.x - HIT_PAD && p.sx <= b.x + b.w + HIT_PAD && p.sy >= b.y - HIT_PAD && p.sy <= b.y + b.h + HIT_PAD;
-  });
-}
 
 function edgeAt(c, p) {
   const b = boxOf(c, view.peek());
@@ -26,14 +22,22 @@ function edgeAt(c, p) {
 }
 
 export function cursor(p) {
-  const c = hit(p);
+  const handle = handleAt(p), c = handle?.c ?? clipAt(p);
   hover.value = c?.id ?? null;
+  const tool = toolCursor(p);
+  if (tool) return tool;
+  if (handle) return handle.index < 0 ? 'crosshair' : 'col-resize';
   return c && (edgeAt(c, p) ? 'ew-resize' : 'grab');
 }
 
 export function onPointerDown(p, e) {
   if (e.button !== 0) return;
-  const c = hit(p);
+  if (isMenuPress(e)) return (handleAt(p) || clipAt(p)) && {}; // taken, so that it doesn't get to what is behind either
+  const tool = toolPress(p);
+  if (tool) return tool;
+  const handle = !e.altKey && !e.shiftKey && handleAt(p);
+  if (handle) return dragHandle(handle, p);
+  const c = clipAt(p);
   const edge = c && !e.altKey && !e.shiftKey && edgeAt(c, p);
   if (edge) return dragEdge(c, edge, p);
   if (c) return dragClips(c, p, e);

@@ -13,3 +13,4 @@
   will-change: transform;
 }
 .timeline-cue { opacity: 0.3; }
+.timeline-arm.net-pill-on .net-dot { background: #ff5a36; }

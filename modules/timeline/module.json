@@ -1,5 +1,5 @@
 {
   "name": "Timeline",
-  "version": "1.0",
+  "version": "1.2",
   "description": "Makes the canvas's x axis time: a playhead to place by clicking, Space to play and stop, and a view that can follow playback. Makes no sound itself: other modules (clips, say) play along it."
 }
