@@ -93,7 +93,7 @@ export function Guide() {
     // Using what a step points at dismisses the guide too (the click still goes through).
     const onDown = (e) => {
       if (e.target.closest?.('.guide')) return;
-      if (g.steps.some((s) => s.el?.contains(e.target))) dismissGuide();
+      if (g.steps.some((s) => (s.el?.pressed ? s.el.pressed(e) : s.el?.contains(e.target)))) dismissGuide();
     };
     const onKey = (e) => e.key === 'Escape' && dismissGuide();
     document.addEventListener('pointerdown', onDown, true);

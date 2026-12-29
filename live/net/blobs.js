@@ -3,13 +3,14 @@
 // Hash: the bytes are cut into 1 MiB chunks (the last may be shorter), each chunk is SHA-256'd,
 // and the id is 'sha256-' + hex(SHA-256(chunkHash_0 ‖ … ‖ chunkHash_n-1 ‖ u64be(size))). The list
 // of chunk hashes is the blob's manifest: fetched first, checked against the id, then every chunk
-// received is checked against its entry before it is stored. Names and types are metadata only.
+// received is checked against its entry before it is stored. Names, types and the
+// folder a file was dropped with ('drums/kicks') are metadata only.
 //
 // Storage (OPFS, navigator.storage.getDirectory()/redaw-blobs/):
 //   chunks/<chunk hex>       one file per chunk, shared by every blob that contains it. Written
 //                            with createWritable, which swaps the file in on close(), so a chunk
 //                            file is either absent, empty (crash between create and close) or whole.
-//   meta/<id>.json           { size, name, type, added, chunks: [hex], complete }
+//   meta/<id>.json           { size, name, type, folder?, added, chunks: [hex], complete }
 // Which chunks a blob has is not stored separately: at page load the chunk files are listed (and,
 // for incomplete blobs, their sizes checked), so a transfer resumes after a reload exactly from the
 // chunks that made it to disk. get() returns a File made of the chunk Files (backed by OPFS).
@@ -19,7 +20,7 @@
 //   2 HAVE          { hash, size, chunks, complete }        + packed chunk bitmap if not complete;
 //                                                            also re-sent to askers as we gain chunks
 //   3 MANIFEST_REQ  { hash }
-//   4 MANIFEST      { hash, size, name, type }              + n × 32 bytes of chunk hashes
+//   4 MANIFEST      { hash, size, name, type, folder? }     + n × 32 bytes of chunk hashes
 //   5 CHUNK_REQ     { hash, index }
 //   6 CHUNK         { hash, index }                         + the chunk's bytes
 //   7 ERROR         { hash, index?, error }                 'unknown' | 'missing' | 'busy' | 'unreadable'
@@ -51,6 +52,7 @@ const HEX_RE = /^[0-9a-f]{64}$/;
  * @property {number} size      bytes
  * @property {string|null} name
  * @property {string|null} type
+ * @property {string|null} folder  the folder it came from, as a path from (and with) the dropped one
  * @property {number} added     ms timestamp
  * @property {number} chunks    chunk count
  * @property {number} have      chunks stored
@@ -173,6 +175,7 @@ const summary = (e) => ({
   size: e.meta.size,
   name: e.meta.name ?? null,
   type: e.meta.type ?? null,
+  folder: e.meta.folder ?? null,
   added: e.meta.added,
   chunks: e.n,
   have: e.have,
@@ -337,12 +340,23 @@ export function ready() {
 
 // ---- API --------------------------------------------------------------------------------
 
-/** Stores bytes locally; resolves to their id. */
-export async function put(data, { name, type } = {}) {
+/** A folder path as kept: 'a/b', short and without anything odd, since peers send them too; undefined if nothing is left. */
+function cleanFolder(v) {
+  if (typeof v !== 'string') return undefined;
+  const parts = v.slice(0, 1024).replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, '').split(/[/\\]/).map((s) => s.trim());
+  return parts.filter((s) => s && s !== '.' && s !== '..').join('/').slice(0, 512) || undefined;
+}
+
+/**
+ * Stores bytes locally; resolves to their id. `folder`: the path it came from (default: data.folder, as readDrop in
+ * app/assetDrag.js sets it). Bytes already stored keep the name, type and folder they have.
+ */
+export async function put(data, { name, type, folder } = {}) {
   await ready();
   const blob = toBlob(data);
   name ??= data?.name ?? null;
   type ??= blob.type || null;
+  folder = cleanFolder(folder ?? data?.folder);
   const size = blob.size;
   const hashes = new Uint8Array(Math.ceil(size / CHUNK_SIZE) * 32);
   const hexes = [];
@@ -357,11 +371,12 @@ export async function put(data, { name, type } = {}) {
   const hash = await rootOf(hashes, size);
   let e = store.get(hash);
   if (!e) {
-    e = newEntry(hash, { size, name, type, added: Date.now(), chunks: hexes });
+    e = newEntry(hash, { size, name, type, folder, added: Date.now(), chunks: hexes });
     store.set(hash, e);
   } else {
     if (name && !e.meta.name) e.meta.name = name;
     if (type && !e.meta.type) e.meta.type = type;
+    if (folder && !e.meta.folder) e.meta.folder = folder;
   }
   for (let k = 0; k < e.n; k++) setBit(e, k);
   await saveMeta(e);
@@ -524,7 +539,7 @@ function onManifestReq(from, h) {
   if (!e) return sendError(from, h.hash, null, 'unknown');
   const payload = new Uint8Array(e.n * 32);
   e.meta.chunks.forEach((hex, i) => fromHex(hex, payload, i * 32));
-  sendMsg(from, OP.MANIFEST, { hash: e.hash, size: e.meta.size, name: e.meta.name, type: e.meta.type }, payload);
+  sendMsg(from, OP.MANIFEST, { hash: e.hash, size: e.meta.size, name: e.meta.name, type: e.meta.type, folder: e.meta.folder }, payload);
 }
 
 async function onManifest(from, h, payload) {
@@ -544,6 +559,7 @@ async function onManifest(from, h, payload) {
     size: h.size,
     name: pending.get(h.hash)?.name ?? str(h.name),
     type: str(h.type),
+    folder: cleanFolder(h.folder),
     added: Date.now(),
     chunks,
   });

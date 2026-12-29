@@ -12,13 +12,17 @@
 //       { open: { window: 'assets' }, target: '.assets-filter', text: 'Filter by type here' },
 //       // Navigation that changes nothing but the view: click tabs / disclosures first.
 //       { open: { window: 'session' }, click: '[role=tab][data-tab=history]', target: '.history-list', text: 'Your undo history' },
+//       // Something drawn on the canvas: an item's id, and what its `locate` finds (app/canvas/items.js).
+//       { target: { canvas: 'notes', find: 'note 3' }, text: 'Drag to move' },
 //       // When showing it would need a real action (creating a layer), point at what would do it:
 //       { target: '.layer-reverb', fallback: { target: '.add-layer', text: 'Adds a reverb layer to the stack' } },
 //     ],
 //   }, { source: 'chat:123' });
 //
 // Steps (at most 6):
-// - target: CSS selector, or a list (the first visible match wins).
+// - target: CSS selector, or { canvas: item id, find?: what } for something on the canvas (without find: the first
+//   rectangle of the item's bounds), or a list (the first visible match wins; something on the canvas counts when out of
+//   view too: the view moves there when the guide opens, unless something plays or is being dragged).
 // - text: what it is or does, a few words.
 // - fallback: { target, text } used when target isn't there: point at the nearest inert element and
 //   say in 5-10 words what doing it would do. Nothing is clicked for a fallback.
@@ -34,12 +38,20 @@
 //
 // checkGuide(spec) resolves every step (opening and closing windows as needed) without showing
 // anything and reports what was found: agents call it to validate a guide before handing it over.
+//
+// guideJson(spec) is a guide as it travels. Versions from before canvas targets refuse a guide with a target that is
+// no selector, so there `target` has only the selectors, and `targets` the whole list; parseGuide reads it back, leaving
+// out what this version doesn't know.
 import { signal } from '@preact/signals';
 import { persist } from '@live/runtime';
+import { registry } from '../../lib/registry.js';
 import { findWindow, openWindow, closeWindow, getWindow, updateWindow, focusWindow } from '../windows.js';
 
 const MAX_STEPS = 6;
 const SIDES = ['top', 'bottom', 'left', 'right'];
+const NOWHERE = ':not(*)'; // a selector that matches nothing
+/** How targets that are no selectors are found: `canvas` -> { spot(target), reveal(spots) } (app/canvas/locate.js). */
+const targetKinds = registry('guide.targets');
 /** Elements the guide may click to navigate: they only change what is shown. */
 export const INERT = '[role=tab], summary, [aria-expanded], [data-inert]';
 
@@ -47,10 +59,13 @@ export const INERT = '[role=tab], summary, [aria-expanded], [data-inert]';
 const st = persist('ui.guide', () => ({ active: signal(null), seq: 0 })).value;
 
 /**
- * The guide on screen: { id, source, title, steps: [{ i, el, text, side, fallback, selectors, scope }],
+ * The guide on screen: { id, source, title, steps: [{ i, el, text, side, fallback, targets, scope }],
  * opened: [window ids], expanded: [window ids] } or null (a signal).
  */
 export const activeGuide = st.active;
+
+const isTarget = (t) =>
+  typeof t === 'string' || (!!t && typeof t === 'object' && typeof t.canvas === 'string' && !!t.canvas && t.canvas.length <= 200 && (t.find === undefined || (typeof t.find === 'string' && !!t.find && t.find.length <= 300)));
 
 /** Checks a guide's shape; returns it normalized, or throws an Error saying what's wrong. */
 export function validateGuide(spec) {
@@ -70,6 +85,12 @@ export function validateGuide(spec) {
       }
     return list;
   };
+  // The targets of a step or a fallback.
+  const targets = ({ target, targets }, what) => {
+    const list = [targets ?? target].flat();
+    if (!list.length || list.length > 4 || !list.every(isTarget)) throw new Error(`${what}: a CSS selector, { canvas: item id, find?: what }, or a list of up to 4`);
+    return list.map((t) => (typeof t === 'string' ? sels(t, what)[0] : { canvas: t.canvas, ...(t.find !== undefined ? { find: t.find } : {}) }));
+  };
   const text = (v, what) => {
     if (typeof v !== 'string' || !v.trim() || v.length > 140) throw new Error(`${what}: 1 to 140 characters`);
     return v.trim();
@@ -79,10 +100,10 @@ export function validateGuide(spec) {
     steps: steps.map((s, i) => {
       const at = `steps[${i}]`;
       if (!s || typeof s !== 'object') throw new Error(`${at}: an object`);
-      const out = { target: sels(s.target, `${at}.target`), text: text(s.text ?? s.fallback?.text, `${at}.text`) };
+      const out = { target: targets(s, `${at}.target`), text: text(s.text ?? s.fallback?.text, `${at}.text`) };
       if (s.fallback !== undefined) {
         if (!s.fallback || typeof s.fallback !== 'object') throw new Error(`${at}.fallback: { target, text }`);
-        out.fallback = { target: sels(s.fallback.target, `${at}.fallback.target`), text: text(s.fallback.text, `${at}.fallback.text`) };
+        out.fallback = { target: targets(s.fallback, `${at}.fallback.target`), text: text(s.fallback.text, `${at}.fallback.text`) };
       }
       if (s.open !== undefined) {
         const o = s.open;
@@ -107,11 +128,36 @@ export function validateGuide(spec) {
   };
 }
 
-/** Parses a guide stored as JSON (e.g. in a published change); null if absent or malformed. */
+/** A guide as JSON, to travel with a published change (see the top). Throws if it is malformed. */
+export function guideJson(spec) {
+  const plain = (s) => {
+    if (s.target.every((t) => typeof t === 'string')) return s;
+    const css = s.target.filter((t) => typeof t === 'string');
+    return { ...s, target: css.length ? css : [NOWHERE], targets: s.target };
+  };
+  const g = validateGuide(spec);
+  return JSON.stringify({ ...g, steps: g.steps.map((s) => ({ ...plain(s), ...(s.fallback ? { fallback: plain(s.fallback) } : {}) })) });
+}
+
+/**
+ * Parses a guide stored as JSON (e.g. in a published change); null if absent or malformed. It may come from another
+ * version: a target or step this one doesn't understand is left out.
+ */
 export function parseGuide(json) {
   if (!json) return null;
   try {
-    return validateGuide(typeof json === 'string' ? JSON.parse(json) : json);
+    const g = typeof json === 'string' ? JSON.parse(json) : json;
+    const known = (s) => ({ ...s, target: [s.targets ?? s.target].flat().filter(isTarget), targets: undefined });
+    const steps = g.steps.flatMap((s) => {
+      const fallback = s?.fallback ? known(s.fallback) : undefined;
+      // As it is; without its fallback; its fallback alone.
+      for (const v of [{ ...known(s ?? {}), fallback }, { ...known(s ?? {}), fallback: undefined }, fallback])
+        try {
+          return validateGuide({ steps: [v] }).steps;
+        } catch {}
+      return [];
+    });
+    return validateGuide({ title: g.title, steps });
   } catch {
     return null;
   }
@@ -122,10 +168,15 @@ const visible = (el) => {
   const r = el.getBoundingClientRect();
   return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
 };
-const query = (root, list) => {
+// The first of the targets that is there; `why` collects what was wrong with those that aren't selectors.
+const query = (root, list, why = []) => {
   for (const s of list)
     try {
-      for (const el of root.querySelectorAll(s)) if (visible(el)) return el;
+      if (typeof s !== 'string') {
+        const { el, note } = targetKinds.all().find((k) => k.id === 'canvas')?.spot(s) ?? { note: 'there is no canvas on the page' };
+        if (el) return el;
+        why.push(note);
+      } else for (const el of root.querySelectorAll(s)) if (visible(el)) return el;
     } catch {}
   return null;
 };
@@ -139,6 +190,9 @@ async function waitFor(fn, ms) {
   }
 }
 const matches = (w, match) => !match || Object.entries(match).every(([k, v]) => JSON.stringify(w[k]) === JSON.stringify(v));
+
+const names = (targets) => targets.map((t) => (typeof t === 'string' ? t : JSON.stringify(t))).join(' | ');
+const because = (why) => (why.length ? ` (${[...new Set(why)].join('; ')})` : '');
 
 /** Resolves one step: navigation first, then the target (or its fallback). nav collects what to undo. */
 async function resolveStep(step, i, nav) {
@@ -172,14 +226,15 @@ async function resolveStep(step, i, nav) {
       await frame();
     }
   }
-  const el = await waitFor(() => query(root, step.target), step.wait ?? 1500);
+  let why;
+  const el = await waitFor(() => query(root, step.target, (why = [])), step.wait ?? 1500);
   if (el) return { i, ok: true, el, text: step.text, via: 'target', notes, root };
   if (step.fallback) {
-    const fb = query(root, step.fallback.target) ?? query(document, step.fallback.target);
+    const fb = query(root, step.fallback.target) ?? query(document, step.fallback.target, why);
     if (fb) return { i, ok: true, el: fb, text: step.fallback.text, via: 'fallback', notes, root };
-    return { i, ok: false, note: `neither target ${step.target.join(' | ')} nor fallback ${step.fallback.target.join(' | ')} found`, notes };
+    return { i, ok: false, note: `neither target ${names(step.target)} nor fallback ${names(step.fallback.target)} found${because(why)}`, notes };
   }
-  return { i, ok: false, note: `target not found: ${step.target.join(' | ')}`, notes };
+  return { i, ok: false, note: `target not found: ${names(step.target)}${because(why)}`, notes };
 }
 
 /** Where a window the guide opens covers no open window (e.g. the chat waiting for approval), if there is room. */
@@ -203,6 +258,7 @@ function undoNav(nav) {
 const report = (results) =>
   results.map(({ i, ok, via, note, notes, el }) => ({ step: i, ok, ...(via ? { via } : {}), ...(el ? { element: describe(el) } : {}), ...(note ? { note } : {}), ...(notes?.length ? { notes } : {}) }));
 const describe = (el) =>
+  el.target?.canvas ? `${names([el.target])} on the canvas${el.getBoundingClientRect().width ? '' : ' (out of view; the view moves there when the guide shows)'}` :
   `<${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${el.classList.length ? '.' + [...el.classList].slice(0, 3).join('.') : ''}>${(el.textContent || '').trim().slice(0, 30)}`;
 
 /**
@@ -223,9 +279,10 @@ export async function showGuide(spec, { source = null } = {}) {
   }
   const steps = results
     .filter((r) => r.ok)
-    .map((r) => ({ i: r.i, el: r.el, text: r.text, fallback: r.via === 'fallback', side: g.steps[r.i].side, selectors: r.via === 'fallback' ? g.steps[r.i].fallback.target : g.steps[r.i].target, scope: r.root }));
+    .map((r) => ({ i: r.i, el: r.el, text: r.text, fallback: r.via === 'fallback', side: g.steps[r.i].side, targets: r.via === 'fallback' ? g.steps[r.i].fallback.target : g.steps[r.i].target, scope: r.root }));
   if (steps.length) {
     steps[0].el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    targetKinds.all().find((k) => k.id === 'canvas')?.reveal(steps.filter((s) => s.el.target?.canvas).map((s) => s.el));
     activeGuide.value = { id, source, title: g.title ?? null, steps, ...nav };
   } else undoNav(nav);
   return report(results);
@@ -254,10 +311,10 @@ export function dismissGuide(source) {
   return true;
 }
 
-/** Re-finds a step's element after a re-render replaced it (same selector, same scope). */
+/** Re-finds a step's element after a re-render replaced it (same targets, same scope). */
 export function refind(step) {
   if (step.el?.isConnected) return step.el;
   const scope = step.scope?.isConnected ? step.scope : document;
-  step.el = query(scope, step.selectors) ?? query(document, step.selectors);
+  step.el = query(scope, step.targets) ?? query(document, step.targets);
   return step.el;
 }

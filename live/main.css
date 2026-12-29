@@ -39,11 +39,14 @@
 body { background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
 
 .layout { position: relative; height: 100vh; }
-.layout-app { height: 100%; overflow: auto; min-width: 0; }
+.layout-app { height: 100%; overflow: auto; overscroll-behavior: none; min-width: 0; }
+/* The page itself never moves: what scrolls is inside it. Else a scroll that nothing takes (over a pill, a window's
+   header, or at the end of a list) pulls the whole page along: macOS stretches it even when it has nothing to scroll.
+   Only with the app on it: the recovery panel (src/boot.js) can be longer than the page. */
+:root:has(.layout), :root:has(.layout) body { overflow: hidden; overscroll-behavior: none; height: 100%; }
 
 .touch-only { display: none !important; }
 @media (pointer: coarse) {
-  html, body { overflow: hidden; overscroll-behavior: none; height: 100%; }
   .layout { height: 100dvh; }
   .touch-only { display: flex !important; }
   textarea, input, select { font-size: 16px !important; } /* iOS zooms into smaller fields */

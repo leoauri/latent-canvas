@@ -2,16 +2,18 @@
 // Shows completeness and live transfers, which blobs the open session's document uses (and which
 // only its recent history does, for undo), and lets you add, download and remove files.
 import { useState, useEffect, useMemo } from 'preact/hooks';
+import { persist } from '@live/runtime';
 import { registerWindowKind, FloatingWindow } from '../ui/FloatingWindow.jsx';
 import { toggleWindow, findWindow } from '../ui/windows.js';
 import * as blobs from './blobs.js';
 import * as session from './session.js';
 import * as history from './history.js';
 import { repo } from './docs.js';
-import { startAssetDrag, prepareAssetDrag, isAssetDrag } from '../app/assetDrag.js';
+import { startAssetDrag, prepareAssetDrag, isAssetDrag, readDrop } from '../app/assetDrag.js';
 import './net.css';
 
 const HASH_RE = /^sha256-[0-9a-f]{64}$/;
+const closed = persist('assets.closedFolders', {}); // folder path -> true while its files are hidden
 const HISTORY_SCAN = 20; // newest history entries whose `before` state is scanned
 
 const ago = (t) => {
@@ -226,15 +228,30 @@ function AssetsBody() {
     const f = filter.trim().toLowerCase();
     const list = [...ids]
       .map((hash) => ({ hash, e: idx[hash] ?? null, t: tr[hash] ?? null }))
-      .filter(({ hash, e, t }) => !f || (e?.name ?? t?.name ?? '').toLowerCase().includes(f) || (models.get(hash) ?? '').toLowerCase().includes(f) || hash.includes(f));
+      .filter(({ hash, e, t }) => !f || `${e?.folder ? `${e.folder}/` : ''}${e?.name ?? t?.name ?? ''}`.toLowerCase().includes(f) || (models.get(hash) ?? '').toLowerCase().includes(f) || hash.includes(f));
     const name = (r) => (r.e?.name ?? r.t?.name ?? r.hash).toLowerCase();
     const cmp = {
       added: (a, b) => (b.e?.added ?? Infinity) - (a.e?.added ?? Infinity),
       name: (a, b) => name(a).localeCompare(name(b)),
       size: (a, b) => (b.e?.size ?? b.t?.total ?? 0) - (a.e?.size ?? a.t?.total ?? 0),
     }[sort];
-    return list.sort(cmp);
+    // Files of a folder stay together, where the first of them comes in the order; by name, where the folder's name does.
+    const out = [], folders = new Map();
+    for (const r of list.sort(cmp)) {
+      const folder = r.e?.folder;
+      if (!folder) out.push(r);
+      else if (folders.has(folder)) folders.get(folder).push(r);
+      else {
+        folders.set(folder, [r]);
+        out.push({ folder, files: folders.get(folder) });
+      }
+    }
+    const label = (r) => r.folder?.toLowerCase() ?? name(r);
+    return sort === 'name' && folders.size ? out.sort((a, b) => label(a).localeCompare(label(b))) : out;
   }, [idx, tr, filter, sort, models]);
+  const row = ({ hash, e, t }) => (
+    <AssetRow key={hash} hash={hash} e={e} t={t} places={used.get(hash)} inHistory={recent.set.has(hash)} sessions={others.byHash.get(hash)} model={models.get(hash)} onRemove={() => remove(hash)} run={run} />
+  );
 
   const total = Object.values(idx).reduce((s, e) => s + (e.complete ? e.size : Math.min(e.size, e.have * blobs.CHUNK_SIZE)), 0);
   const active = (t) => t && (t.state === 'fetching' || t.state === 'waiting');
@@ -291,7 +308,10 @@ function AssetsBody() {
       onDrop={(e) => {
         e.preventDefault();
         setDragging(false);
-        addFiles([...(e.dataTransfer?.files ?? [])]);
+        readDrop(e.dataTransfer).then(
+          ({ files }) => addFiles([...files.values()]),
+          (err) => setError(`Not added: ${err.message || err}`),
+        );
       }}
     >
       <section>
@@ -307,7 +327,7 @@ function AssetsBody() {
             Add files…
             <input type="file" multiple hidden onChange={(e) => (addFiles([...e.currentTarget.files]), (e.currentTarget.value = ''))} />
           </label>
-          <span class="net-grow net-muted">or drop them here</span>
+          <span class="net-grow net-muted">or drop files, folders</span>
           <button
             class="net-remove-unused"
             disabled={!unused.length || !!busy}
@@ -323,7 +343,7 @@ function AssetsBody() {
 
       <section class="net-fill">
         <div class="net-row">
-          <input placeholder="Filter by name or id" value={filter} onInput={(e) => setFilter(e.currentTarget.value)} />
+          <input placeholder="Filter by name, folder or id" value={filter} onInput={(e) => setFilter(e.currentTarget.value)} />
           <select value={sort} onChange={(e) => setSort(e.currentTarget.value)} title="Sort">
             <option value="added">Newest</option>
             <option value="name">Name</option>
@@ -332,9 +352,7 @@ function AssetsBody() {
         </div>
         {rows.length ? (
           <ul class="net-list net-assets-list">
-            {rows.map(({ hash, e, t }) => (
-              <AssetRow key={hash} hash={hash} e={e} t={t} places={used.get(hash)} inHistory={recent.set.has(hash)} sessions={others.byHash.get(hash)} model={models.get(hash)} onRemove={() => remove(hash)} run={run} />
-            ))}
+            {rows.map((r) => (r.folder ? <Folder key={`f:${r.folder}`} {...r} open={!!filter.trim() || closed.value[r.folder] !== true} row={row} /> : row(r)))}
           </ul>
         ) : (
           <p class="net-muted">{filter ? 'No file matches.' : 'No files stored in this browser.'}</p>
@@ -345,6 +363,21 @@ function AssetsBody() {
         </p>
       </section>
     </div>
+  );
+}
+
+function Folder({ folder, files, open, row }) {
+  return (
+    <li class="net-asset-folder">
+      <button aria-expanded={open} onClick={() => (closed.value = { ...closed.value, [folder]: open })} title={folder}>
+        <span>{open ? '▾' : '▸'}</span>
+        <span class="net-grow">{folder}</span>
+        <span class="net-muted">
+          {files.length} · {bytes(files.reduce((s, { e }) => s + e.size, 0))}
+        </span>
+      </button>
+      {open && <ul class="net-list net-assets-list">{files.map(row)}</ul>}
+    </li>
   );
 }
 

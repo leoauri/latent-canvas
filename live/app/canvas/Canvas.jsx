@@ -8,6 +8,7 @@ import { view, panBy, zoomAt, toWorld } from './view.js';
 import { canvasItems } from './items.js';
 import Minimap from './Minimap.jsx';
 import Presence from './Presence.jsx';
+import './locate.js'; // guides can point at what is on it
 import { isAssetDrag, assetOf, readDrop } from '../assetDrag.js';
 import * as blobs from '../../net/blobs.js';
 import './canvas.css';
@@ -25,7 +26,9 @@ export function showMessage(msg, { ms = 10000, kind = 'error' } = {}) {
     el.title = 'Click to dismiss';
     el.onclick = () => el.remove();
   }
-  document.querySelector('.canvas')?.append(el);
+  const host = document.querySelector('.canvas'), above = host?.querySelector(':scope > .canvas-message:last-of-type');
+  if (above) el.style.bottom = `${host.getBoundingClientRect().bottom - above.getBoundingClientRect().top + 6}px`; // on top of those that are there
+  host?.append(el);
   if (ms) setTimeout(() => el.remove(), ms);
   return el;
 }
@@ -46,12 +49,12 @@ function call(item, name, ...args) {
 }
 const frontFirst = () => canvasItems().reverse();
 
-/** Stores dropped files in the assets. */
-async function addAssets(files) {
+/** Stores dropped files in the assets. `rest`: something on the canvas took others of the same drop. */
+async function addAssets(files, rest) {
   const what = files.length === 1 ? `“${files[0].name}”` : `${files.length} files`;
   try {
     for (const f of files) await blobs.put(f, { name: f.name, type: f.type || null });
-    showMessage(`${what} added to Assets`, { ms: 4000, kind: 'note' });
+    showMessage(rest ? `Nothing on the canvas takes ${what} of these: added to Assets` : `${what} added to Assets`, { ms: rest ? 8000 : 4000, kind: 'note' });
   } catch (err) {
     showMessage(`${what} not added to Assets: ${err.message || err}`);
   }
@@ -62,9 +65,14 @@ async function drop(dataTransfer, p) {
   const asset = assetOf(dataTransfer);
   const reading = asset ? { files: new Map() } : readDrop(dataTransfer);
   const files = [...(await reading).files.values()];
+  let rest = files;
   if (!asset && !files.length) return;
-  for (const item of frontFirst()) if (await call(item, 'onDrop', { files, asset }, p)) return;
-  if (files.length) return addAssets(files);
+  for (const item of frontFirst()) {
+    const took = await call(item, 'onDrop', { files: rest, asset }, p);
+    if (Array.isArray(took)) rest = rest.filter((f) => !took.includes(f));
+    if (took && (!Array.isArray(took) || (files.length && !rest.length))) return;
+  }
+  if (rest.length) return addAssets(rest, rest.length < files.length);
   showMessage(`Nothing on the canvas takes “${asset.name ?? 'this file'}”`, { ms: 4000, kind: 'note' });
 }
 
@@ -77,9 +85,42 @@ export default function Canvas() {
     const ctx = canvas.getContext('2d');
     let w = 0, h = 0, dpr = 1, frame = 0, drag = null, stopWatching = null;
 
+    // The cursor depends on what is under the pointer, which also changes while that rests: so it is asked for again with
+    // every frame. Asking can itself bring about a frame (an item writes what is hovered). That one asks too, in case
+    // something else changed as well, but not the next: an item that writes something new each time would never stop.
+    let pointer = null; // the last event of a pointer that hovers, while it is over the canvas
+    let asking = false, ours = false, turns = 0; // ours: the frame due is only from asking; turns: such frames in a row
+    let stopAsking = null;
+
     const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(() => ((frame = 0), draw()));
+      if (!asking) ours = false;
+      if (frame) return;
+      ours = asking;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        turns = ours ? turns + 1 : 0;
+        draw();
+        if (turns < 2 && pointer && document.elementFromPoint(pointer.clientX, pointer.clientY) === canvas) askCursor();
+      });
     };
+    function askCursor() {
+      if (drag || !pointer) return; // a gesture sets its own
+      stopAsking?.();
+      let asked = false;
+      asking = true;
+      try {
+        stopAsking = effect(() => {
+          if (asked) return schedule();
+          asked = true;
+          const p = at(pointer);
+          let cursor = '';
+          for (const item of frontFirst()) if ((cursor = call(item, 'cursor', p) || '')) break;
+          canvas.style.cursor = cursor;
+        });
+      } finally {
+        asking = false;
+      }
+    }
     // Painting inside an effect tells which signals the frame read: when one changes, a new frame
     // (with an effect of its own) is due.
     function draw() {
@@ -137,6 +178,7 @@ export default function Canvas() {
     };
     const onPointerDown = (e) => {
       if (e.pointerType === 'touch') {
+        pointer = null;
         touches.set(e.pointerId, local(e));
         if (touches.size === 2) {
           // The second finger: whatever the first one was doing gives way to the pinch.
@@ -163,13 +205,8 @@ export default function Canvas() {
     };
     const onPointerMove = (e) => {
       if (touches.has(e.pointerId)) touches.set(e.pointerId, local(e));
-      if (!drag) {
-        const p = at(e);
-        let cursor = '';
-        for (const item of frontFirst()) if ((cursor = call(item, 'cursor', p) || '')) break;
-        canvas.style.cursor = cursor;
-        return;
-      }
+      if (e.pointerType !== 'touch') pointer = e;
+      if (!drag) return (turns = 0), askCursor();
       if (drag.pinch) {
         if (touches.size !== 2) return;
         const was = drag.pinch, now = (drag.pinch = spread());
@@ -193,7 +230,9 @@ export default function Canvas() {
       drag = null;
       if (e.type === 'pointerup') gesture?.up?.(at(e), e);
       else gesture?.cancel?.();
+      schedule(); // the cursor over what it left there
     };
+    const onPointerLeave = () => (pointer = null);
 
     const takes = (e) => isAssetDrag(e) || [...(e.dataTransfer?.types ?? [])].includes('Files');
     const onDragOver = (e) => {
@@ -220,6 +259,7 @@ export default function Canvas() {
       [canvas, 'pointermove', onPointerMove],
       [canvas, 'pointerup', onPointerUp],
       [canvas, 'pointercancel', onPointerUp],
+      [canvas, 'pointerleave', onPointerLeave],
     ];
     for (const [target, type, fn, opts] of listeners) target.addEventListener(type, fn, opts);
 
@@ -237,6 +277,7 @@ export default function Canvas() {
       drag?.gesture?.cancel?.();
       resize.disconnect();
       stopWatching?.();
+      stopAsking?.();
       cancelAnimationFrame(frame);
     };
   }, []);

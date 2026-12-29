@@ -95,6 +95,9 @@
 .net-assets-list { gap: 4px; }
 .net-assets-list li.net-asset-draggable { cursor: grab; }
 .net-assets-list li.net-asset { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 6px; border: 1px solid var(--border); border-radius: 6px; }
+.net-assets-list li.net-asset-folder { display: block; padding: 0; }
+.net-asset-folder > button { display: flex; width: 100%; gap: 6px; align-items: baseline; text-align: left; border: none; background: none; }
+.net-asset-folder > ul { padding-left: 12px; }
 .net-asset-name { font-weight: 600; }
 .net-asset-model { display: block; font-weight: 400; font-size: 11px; color: var(--muted); }
 .net-asset-meta { gap: 8px; flex-wrap: wrap; font-size: 11px; }
