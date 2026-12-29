@@ -1,0 +1,1 @@
+{"inference_config": {"model_data": [{"model_path": "encode.onnx", "inference_backend": "ONNX"}], "tensor_shape": [{"input_shape": [[1, 1, 512]], "output_shape": [[1, 4, 1]]}], "processing_spec": {"preprocess_input_channels": [1], "postprocess_output_channels": [4], "preprocess_input_size": [512], "postprocess_output_size": [1]}, "max_inference_time": 5.0}}

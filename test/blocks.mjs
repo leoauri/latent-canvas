@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // The blocks module in real browsers: adding and wiring with a real mouse, what flows from made-up controllers
-// to a made-up model, recording, blocks of other code, a reload, and sharing the patch with a peer.
+// to a made-up model, recording, blocks of other code, a reload, and sharing the patch with a peer. The Joy-Con and timeline
+// blocks are those of modules/blocks/examples.md, put into the session as an agent would. Real models: test/models.mjs.
 //
 //   npm test, or on its own: node test/blocks.mjs        (its own rig on port 5327)
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -45,12 +47,55 @@ const noErrors = async (tab) => {
   const errors = JSON.parse(await rig(tab, 'console')).filter((l) => /\[(pageerror|error)\]/.test(l));
   if (errors.length) fail(`errors in ${tab}`, errors);
 };
+const [joyconBlock, timelineBlock] = [...fs.readFileSync(path.join(ROOT, 'modules/blocks/examples.md'), 'utf8').matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
+/** Writes a file of the session's own and applies it. */
+const write = (file, text) => `for (const [name, input] of [['str_replace_based_edit_tool', { command: 'create', path: ${JSON.stringify(file)}, file_text: ${JSON.stringify(text)} }], ['apply_changes', { label: 'a block' }]]) { const r = await L('chat/tools.js').runTool({ id: 't', name, input }, {}); if (r.is_error) throw new Error(JSON.stringify(r.content)); }`;
 const near = (got, want) => got?.length === want.length && got.every((v, i) => Math.abs(v - want[i]) < 1e-6);
+
+/** The ports of a model block: from the model it refers to, without loading it; and what happens to its wires when that changes. */
+async function ports() {
+  const got = await run('A', `
+    const s = (name, kind, more) => ({ name, slot: 0, kind, channels: 1, samples: 512, ...(kind === 'latent' && { dim: 8, channels: 8, samples: 1 }), ...more }), w = (name, size) => ({ name, slot: 0, size, value: Array(size).fill(0) });
+    const model = (io) => ({ name: 'm', files: [], hashes: {}, added: 0, ...(io && { io: { inputs: [], outputs: [], params: [], values: [], unitRate: 50, ...io } }) });
+    const look = (io) => { const b = { id: 'x', kind: 'model', model: model(io) }, ps = K.portsOf(b), { w, h } = K.sizeOf(b); return { text: ps.map((p) => (p.out ? '>' : '') + p.name + ':' + p.type).join(), w, h, fine: ps.every((p, i) => p.x >= 16 && p.x <= w - 16 && p.y > 0 && p.y < h && ps.slice(i + 1).every((q) => Math.hypot(p.x - q.x, p.y - q.y) >= 60)) }; };
+    const cases = {
+      old: [null, 'in:latents,>out:audio', 200],
+      encoder: [{ inputs: [s('x', 'audio')], outputs: [s('z', 'latent')] }, 'in:audio,>out:latents', 200],
+      sum: [{ inputs: [s('a', 'audio'), s('b', 'audio')], outputs: [s('y', 'audio')] }, 'a:audio,b:audio,>out:audio', 200],
+      names: [{ inputs: [s('in', 'latent')], params: [w('in', 1), w('style:a', 4)], outputs: [s('y', 'audio')], values: [w('level', 1), w('out', 2)] }, 'in:latents,in_:control,style_a:vector,>out:audio,>level:control,>out_:vector', 200],
+      wide: [{ inputs: Array.from({ length: 6 }, (_, i) => s('i' + i, 'latent')), outputs: [s('y', 'audio')] }, 'i0:latents,i1:latents,i2:latents,i3:latents,i4:latents,i5:latents,>out:audio', 384],
+      maker: [{ outputs: [s('l', 'audio'), s('z', 'latent')] }, '>l:audio,>z:latents', 200],
+    };
+    const r = {};
+    for (const [k, [io, text, width]] of Object.entries(cases)) { const x = look(io); r[k] = (x.text === text && x.w === width && x.fine) || x; }
+    const sized = { id: 'x', kind: 'model', model: model({ inputs: [s('z', 'latent'), s('q', 'latent', { samples: 4 })] }) }, kind = K.kindOf(sized);
+    r.needs = kind.dim(sized, 'z') === 8 && kind.rate(sized, 'z') === 50 && kind.rate(sized, 'q') === 200; // also while it isn't loaded
+    // Another model on the same block: wires to ports it has stay, the others go, as one step
+    V.view.value = { x: 0, y: 0, zoom: 1 };
+    const a = B.addBlock('model', { model: model({ inputs: [s('x', 'audio')], outputs: [s('z', 'latent')] }) }), b = B.addBlock('model', { x: 300, model: model({ inputs: [s('z', 'latent'), s('k', 'latent')], outputs: [s('y', 'audio')] }) }), c = B.addBlock('speakers', { x: 600 });
+    wire(a, 'out', b, 'z'), wire(a, 'out', b, 'k'), wire(b, 'out', c, 'in');
+    const before = Object.keys(B.wires.value).length, H = L('net/history.js');
+    const put = (name, text) => Object.assign(new File([text], name), { folder: 'new' });
+    const canvas = L('app/canvas/items.js').canvasItems().find((i) => i.id === 'blocks');
+    const spec = (name, channels, time) => ({ name, axes: [['batch', 1], ['channel', channels], ['time', time]] });
+    const files = [put('n.model.json', JSON.stringify({ models: [{ path: 'n.onnx' }], inputs: [spec('z', 8, 1), spec('other', 8, 1)], outputs: [spec('y', 1, 512)] })), put('n.onnx', 'x')];
+    await canvas.onDrop({ files, asset: null }, { x: 340, y: 40 });
+    r.replaced = before === 3 && B.blocks.value.length === 3 && B.blockById(b.id).model.name === 'n' && Object.keys(B.wires.value).sort().join() === [b.id + ':z', c.id + ':in'].sort().join();
+    H.undoLast();
+    r.undone = B.blockById(b.id).model.name === 'm' && Object.keys(B.wires.value).length === 3;
+    [a, b, c].forEach((x) => B.removeBlock(x.id));
+    await until(() => !B.blocks.value.length);
+    r.closed = Object.values(M.runtimes.value).every((x) => !x);
+    return r;`);
+  const wrong = Object.keys(got).filter((k) => got[k] !== true);
+  if (wrong.length) fail(`model ports: ${wrong.join(', ')}`, got);
+  step('a model block has the ports of its model, loaded or not, and keeps the wires that still fit');
+}
 
 async function main() {
   await open('A');
   const alone = await run('A', `${add('blocks')} return { modules: [...vfs.modules.keys()], kinds: L('modules/blocks/kinds.js').blockKinds.all().map((k) => k.id) };`);
-  if (alone.modules.join() !== 'blocks' || alone.kinds.join() !== 'pack,gain,switch,model,speakers') fail('blocks needs no other module', alone);
+  if (alone.modules.join() !== 'blocks' || alone.kinds.join() !== 'input,pack,gain,switch,model,speakers') fail('blocks needs no other module', alone);
   const byItself = await run('A', `
     // Two made-up kinds, wired by a type of their own.
     const size = () => ({ w: 60, h: 60 });
@@ -78,12 +123,17 @@ async function main() {
     offs.forEach((off) => off());
     return [refused, v, drops, scaled, B.blocks.value.length, Object.keys(B.wires.value).length];`);
   if (JSON.stringify(byItself) !== '[0,"HEY",[false,true,"test-shout"],"60,true",0,0]') fail('blocks by itself', byItself);
-  const more = [];
-  for (const id of ['joycon-blocks', 'clips-blocks']) more.push(await run('A', `${add(id)} return [...vfs.modules.keys()].sort().join();`));
-  if (more.join(' ') !== 'blocks,joycon,joycon-blocks blocks,clips,clips-blocks,joycon,joycon-blocks,timeline') fail('the joining modules bring what they join', more);
-  step('blocks alone, also with made-up kinds; Joy-Cons and the timeline join separately');
+  await ports();
+  const more = await run('A', `
+    ${add('joycon', 'clips')}
+    const before = [L('modules/timeline/transport.js').canArm.value, L('modules/blocks/kinds.js').blockKinds.all().length];
+    ${write('modules/my-joycon/index.js', joyconBlock)}
+    ${write('modules/my-timeline/index.js', timelineBlock)}
+    return [...before, L('modules/blocks/kinds.js').blockKinds.all().map((k) => k.id).join()];`);
+  if (more.join(' ') !== 'false 6 joycon,input,pack,gain,switch,timeline,model,speakers') fail('the examples in examples.md', more);
+  step('blocks alone, also with made-up kinds; the examples for Joy-Cons and the timeline');
   await rig('A', 'click', '.blocks-pill');
-  for (const label of ['Left Joy-Con', 'Right Joy-Con', 'Pack', 'Gain', 'Switch', 'Timeline', 'Decoder model', 'Speakers']) await rig('A', 'click', `[data-block-kind] button:text-is("${label}")`);
+  for (const label of ['Left Joy-Con', 'Right Joy-Con', 'Pack', 'Gain', 'Switch', 'Timeline', 'Model', 'Speakers']) await rig('A', 'click', `[data-block-kind] button:text-is("${label}")`);
   const wired = await run('A', `
     L('ui/windows.js').closeWindow?.(L('ui/windows.js').findWindow('blocks').id);
     V.view.value = { x: 0, y: 0, zoom: 0.6 };
@@ -147,7 +197,9 @@ async function main() {
     M.runtimes.value = { ...M.runtimes.value, [id]: { status: 'ready', ref: {}, model } };
     await until(() => got.units.length > 2);
     const live = got.units.at(-1), glows = K.levelAt(of('speakers').id, 'in');
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', key: 'r' }));
+    const arms = [T.canArm.value];
+    T.armed.value = true;
+    arms.push(T.armed.value);
     T.play();
     await sleep(900);
     B.updateBlock(of('switch').id, { on: false }); // ends the take
@@ -155,15 +207,16 @@ async function main() {
     const clip = C.clips.value[0];
     const quiet = K.levelAt(of('speakers').id, 'in');
     T.stop();
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', key: 'r' }));
+    T.armed.value = false;
     const voices = got.voices;
     T.seek(clip.t);
     T.play(); // the switch is off: only the clip
     await until(() => got.voices > voices);
     T.stop();
     B.updateBlock(of('switch').id, { on: true });
-    return { live, glows, quiet, n: C.clips.value.length, dim: clip.dim, rate: clip.rate, length: clip.length, recording: !!clip.recording, first: [...clip.data.subarray(0, 12)] };`);
+    return { arms, live, glows, quiet, n: C.clips.value.length, dim: clip.dim, rate: clip.rate, length: clip.length, recording: !!clip.recording, first: [...clip.data.subarray(0, 12)] };`);
   if (!near(sound.live, both) || sound.glows !== 1 || sound.quiet !== 0) fail('the model gets what is live', sound);
+  if (sound.arms.join() !== 'true,true') fail('the timeline block can be armed', sound.arms);
   if (sound.n !== 1 || sound.dim !== 12 || sound.rate !== 20 || sound.length < 10 || sound.recording || !near(sound.first, both)) fail('recording a clip', sound);
   step('live into the model, recorded into a clip, and the clip played as a voice of its own');
 
@@ -198,7 +251,7 @@ async function main() {
   step('moved, unplugged, removed; a block of other code; a circle carries nothing');
 
   const reloaded = await run('A', `
-    const e = await L('chat/tools.js').runTool({ id: 't', name: 'replace_in_code', input: { find: 'drop a model here', replace: 'drop a decoder here', module: 'blocks' } }, {});
+    const e = await L('chat/tools.js').runTool({ id: 't', name: 'replace_in_code', input: { find: 'drop a model here', replace: 'drop any model here', module: 'blocks' } }, {});
     if (e.is_error) throw new Error(e.content);
     const r = await L('chat/tools.js').runTool({ id: 't', name: 'apply_changes', input: { label: 'reload' } }, {});
     if (r.is_error) throw new Error(r.content);

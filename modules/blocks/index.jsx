@@ -10,6 +10,7 @@ import { blocks, addBlock, newScale } from './store.js';
 import { blockKinds, kindOf } from './kinds.js';
 import { draw, bounds, cursor, onPointerDown, onDrop } from './canvas.js';
 import './kinds/values.js';
+import './kinds/input.js';
 import './kinds/model.js';
 import './kinds/speakers.js';
 import '../../net/net.css';
@@ -68,9 +69,10 @@ const PROMPT = `# Blocks (module blocks)
 A patch on the canvas, shared with everyone in the session: blocks wired together.
 - modules/blocks/store.js: blocks (signal) of { id, kind, x, y, …settings }, wires (signal: "<block id>:<input>" -> "<block id>:<output>"); addBlock(kind, { x, y, …settings }) (at its usual size on the screen for the current zoom), updateBlock(id, patch), removeBlock(id), setWire(to, from).
 - modules/blocks/kinds.js: valueAt(id, port) is what a port carries now (reactive), fits(from, to) whether a wire is allowed, neededAfter(id, port, 'dim' | 'rate') what the blocks after an output need (a model's channels, its vectors per second).
-- Kinds that come with it: pack ({ channels }: control inputs 0…, vector output out), gain ({ gain }: in, out), switch ({ on }: in, toggle, out), model ({ model: ModelRef }, a decoder: in takes a vector or latents, out is audio), speakers (in: audio).
-- joycon-blocks and clips-blocks (add_module) bring more, ready-made. To wire up anything else, write a kind of block in the session's own code whose value() reads that module's signal, or whose streams() names its stream. A mapping that belongs to a certain model or setup is a kind of block in the session's own code.
-- To add a kind of block, call blockKinds.add(id, …) in a file of its own; the comment at the top of kinds.js describes the fields. Don't edit this module for it.`;
+- Kinds that come with it: pack ({ channels }: control inputs 0…, vector output out), gain ({ gain }: in, out), switch ({ on }: in, toggle, out), input (an audio device of this page, opened only by the user's click; out: audio), model ({ model: ModelRef }, any model), speakers (in: audio).
+- A model block has a port for each stream of its model (block.model.io, read from its config by lib/modelIo.js): \`in\` and \`out\` where there is one on that side, else the tensors' names. Streams are audio or latents (latents inputs take vectors too); parameters are control or vector inputs with a default, values it computes are control or vector outputs. Any output goes to any input of the same type, also model to model. With several inputs it runs while all of them have a stream. It is loaded once something is wired to it. A folder of models dropped on the canvas makes a block for each.
+- Nothing is wired to other modules. To bring in what one offers, write a kind of block in the session's own code whose value() reads that module's signal, or whose streams() names its stream. A mapping that belongs to a certain model or setup is a kind of block in the session's own code.
+- To add a kind of block, call blockKinds.add(id, …) in a file of its own; the comment at the top of kinds.js describes the fields, and modules/blocks/examples.md has two to start from: a Joy-Con, and the timeline as a block that records into clips. Don't edit this module for it.`;
 
 const offs = [
   addCanvasItem('blocks', { order: 1, draw, bounds, cursor, onPointerDown, onDrop }),

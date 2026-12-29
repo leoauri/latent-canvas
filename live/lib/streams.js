@@ -6,11 +6,13 @@
 // carry several voices at once, each processed on its own (a model keeps a separate state per voice);
 // an output sums them.
 //
-//   { kind: 'audio', data: Float32Array (mono, context rate), start, voice, meta? }
+//   { kind: 'audio', data: Float32Array (mono, context rate), channels?: [Float32Array], start, voice, meta? }
 //   { kind: 'latent', data: Float32Array (dim), dim, rate, start, voice, missed?, meta? }
 //   { kind: 'end', voice, start, meta? }
 //   { kind: 'flush', voices: [voice] }
 //
+//   channels of audio with more than one: each on its own, as long as `data`, which is then their mix (mixOf). So
+//            what only knows mono reads `data` and is right
 //   start    the audio context frame this unit belongs to
 //   voice    which of the stream's parallel voices it belongs to
 //   rate     latent frames per second: a frame holds from its start for 1 / rate seconds
@@ -48,6 +50,14 @@ export function subscribe(producerId, fn) {
 /** Sends a message to everyone subscribed to `producerId`. */
 export function emit(producerId, msg) {
   for (const fn of [...(listeners.get(producerId) ?? [])]) fn(msg);
+}
+
+/** The channels of a piece of audio as one: their mean. */
+export function mixOf(channels) {
+  if (channels.length === 1) return channels[0];
+  const mix = new Float32Array(channels[0].length);
+  for (const c of channels) for (let i = 0; i < mix.length; i++) mix[i] += c[i] / channels.length;
+  return mix;
 }
 
 /** The context frame right after a unit: where the next one of its voice belongs. */

@@ -1,7 +1,7 @@
 // The test suite: everything with a pass/fail result.
 //
 //   npm test              unit tests (test/*.test.mjs), then a build and the browser tests (test/modules.mjs,
-//                         test/joycon.mjs, test/timeline.mjs, test/blocks.mjs, test/fulldim.mjs, test/bridge.mjs, test/alwayson.mjs; they run at the same time, each on a rig of its own)
+//                         test/joycon.mjs, test/timeline.mjs, test/blocks.mjs, test/models.mjs, test/fulldim.mjs, test/canvas.mjs, test/bridge.mjs, test/alwayson.mjs; they run at the same time, each on a rig of its own)
 //   npm test -- --fast    unit tests only: no build, no browser
 //
 // Stops at the first step that fails. Agent-driven scenarios and the stress test are in e2e/.
@@ -57,6 +57,6 @@ const unit = fs.readdirSync(path.join(ROOT, 'test')).filter((f) => f.endsWith('.
 step('unit tests', process.execPath, '--test', ...unit);
 if (!args.includes('--fast')) {
   step('build', 'npm', 'run', 'build');
-  await together({ modules: 'test/modules.mjs', joycon: 'test/joycon.mjs', timeline: 'test/timeline.mjs', blocks: 'test/blocks.mjs', fulldim: 'test/fulldim.mjs', bridge: 'test/bridge.mjs', 'always-on peer': 'test/alwayson.mjs' });
+  await together({ modules: 'test/modules.mjs', joycon: 'test/joycon.mjs', timeline: 'test/timeline.mjs', blocks: 'test/blocks.mjs', models: 'test/models.mjs', fulldim: 'test/fulldim.mjs', canvas: 'test/canvas.mjs', bridge: 'test/bridge.mjs', 'always-on peer': 'test/alwayson.mjs' });
 }
 console.log('\nall passed');

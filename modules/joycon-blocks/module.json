@@ -1,6 +1,0 @@
-{
-  "name": "Joy-Con blocks",
-  "version": "1.0",
-  "description": "Joy-Cons as blocks: their motion and trigger as outputs to wire to other blocks. Joins the Blocks and Joy-Cons modules.",
-  "requires": ["blocks", "joycon"]
-}

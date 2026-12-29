@@ -1,9 +1,10 @@
 // Audio between the audio graph and the page's main thread, in blocks:
 // - a tap: a worklet that hands the main thread mono blocks of a source node;
-// - a mixer: a worklet that sums the mono blocks the main thread hands it, each at the context
+// - a mixer: a worklet that sums the mono or stereo blocks the main thread hands it, each at the context
 //   frame it belongs to plus a fixed delay (the blocks arrive when the main thread gets to them,
 //   not on the audio clock; the delay absorbs that).
 
+// A context keeps a processor under its name for good: a changed one needs a new name to get into open pages.
 const TAP = `
 class Tap extends AudioWorkletProcessor {
   constructor(o) {
@@ -31,12 +32,13 @@ class Tap extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('latent-canvas-tap', Tap);
+registerProcessor('latent-canvas-tap-2', Tap);
 
 class Mixer extends AudioWorkletProcessor {
   constructor(o) {
     super();
-    this.ring = new Float32Array(o.processorOptions.capacity);
+    this.capacity = o.processorOptions.capacity;
+    this.rings = [0, 1].map(() => new Float32Array(this.capacity)); // left, right
     this.delay = o.processorOptions.delay;
     this.late = 0; // blocks arriving after their time to play (each raised the delay)
     this.early = 0; // blocks too far ahead for the ring
@@ -51,7 +53,7 @@ class Mixer extends AudioWorkletProcessor {
     this.port.onmessage = (e) => {
       if (e.data === 'stop') return void (this.on = false);
       if (e.data === 'flush') return this.flush();
-      const { data, start } = e.data, cap = this.ring.length, now = currentFrame;
+      const { data, right, start } = e.data, cap = this.capacity, now = currentFrame;
       this.lags[this.nLags++ % this.lags.length] = now - start; // how long this block took to get here
       // Late: the blocks take longer to get here than the delay allows. Raise it by that much (and
       // a quantum), so the next ones are on time: a gap once, then the mix is steady again.
@@ -65,7 +67,8 @@ class Mixer extends AudioWorkletProcessor {
         const f = at + i;
         if (f < now) continue;
         if (f >= now + cap) { early = true; continue; }
-        this.ring[f % cap] += data[i];
+        this.rings[0][f % cap] += data[i];
+        this.rings[1][f % cap] += (right || data)[i];
       }
       this.blocks++;
       if (early) this.early++;
@@ -77,7 +80,7 @@ class Mixer extends AudioWorkletProcessor {
    * so a delay that one stall raised comes back down.
    */
   flush() {
-    this.ring.fill(0);
+    for (const ring of this.rings) ring.fill(0);
     const n = Math.min(this.nLags, this.lags.length);
     if (n >= 16) {
       const sorted = Array.from(this.lags.subarray(0, n)).sort((a, b) => a - b);
@@ -87,14 +90,17 @@ class Mixer extends AudioWorkletProcessor {
   }
   process(_, outputs) {
     if (!this.on) return false;
-    const out = outputs[0][0], cap = this.ring.length;
+    const cap = this.capacity;
     let sound = false;
-    for (let i = 0; i < out.length; i++) {
-      const k = (currentFrame + i) % cap;
-      out[i] = this.ring[k];
-      if (this.ring[k] !== 0) sound = true;
-      this.ring[k] = 0;
-    }
+    outputs[0].forEach((out, c) => {
+      const ring = this.rings[c];
+      for (let i = 0; i < out.length; i++) {
+        const k = (currentFrame + i) % cap;
+        out[i] = ring[k];
+        if (ring[k] !== 0) sound = true;
+        ring[k] = 0;
+      }
+    });
     if (sound) this.lastSound = currentFrame;
     if (currentFrame >= this.reportAt) {
       this.reportAt = currentFrame + sampleRate / 20;
@@ -103,7 +109,7 @@ class Mixer extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('latent-canvas-mixer', Mixer);
+registerProcessor('latent-canvas-mixer-2', Mixer);
 `;
 const modules = new WeakMap(); // AudioContext -> Promise
 
@@ -118,7 +124,7 @@ const ensureModule = (ctx) => {
  */
 export async function createTap(ctx, size, onBlock) {
   await ensureModule(ctx);
-  const node = new AudioWorkletNode(ctx, 'latent-canvas-tap', {
+  const node = new AudioWorkletNode(ctx, 'latent-canvas-tap-2', {
     numberOfInputs: 1,
     numberOfOutputs: 1, // silent, but connected to the destination so the graph pulls the tap
     outputChannelCount: [1],
@@ -143,8 +149,8 @@ export async function createTap(ctx, size, onBlock) {
 export const OUTPUT_DELAY = 3072;
 
 /**
- * A mono mixer on `ctx`, connected to its destination: push(data, start) adds a block to the mix,
- * played at context frame start + delay, so blocks of different streams that belong to the same
+ * A mixer on `ctx`, connected to its destination: push(data, start) adds a block to the mix (mono, on
+ * both sides; push(left, start, right) a stereo one), played at context frame start + delay, so blocks of different streams that belong to the same
  * moment sound together. A block later than that raises the delay to fit it (the delay adapts to
  * how long blocks take to arrive on this machine, and only grows).
  * stats(): { late, early, blocks, delay, silentFor, sounding } as of the last report (twenty
@@ -152,10 +158,10 @@ export const OUTPUT_DELAY = 3072;
  */
 export async function createMixer(ctx, { delay = OUTPUT_DELAY, capacity = ctx.sampleRate * 2 } = {}) {
   await ensureModule(ctx);
-  const node = new AudioWorkletNode(ctx, 'latent-canvas-mixer', {
+  const node = new AudioWorkletNode(ctx, 'latent-canvas-mixer-2', {
     numberOfInputs: 0,
     numberOfOutputs: 1,
-    outputChannelCount: [1],
+    outputChannelCount: [2],
     processorOptions: { delay, capacity },
   });
   let last = { late: 0, early: 0, blocks: 0, sounding: false };
@@ -164,7 +170,7 @@ export async function createMixer(ctx, { delay = OUTPUT_DELAY, capacity = ctx.sa
   return {
     node,
     delay,
-    push: (data, start) => node.port.postMessage({ data, start }),
+    push: (data, start, right) => node.port.postMessage({ data, start, right }),
     /** Drops what is queued, and re-fits the delay (see the worklet's flush). */
     flush: () => node.port.postMessage('flush'),
     stats: () => last,

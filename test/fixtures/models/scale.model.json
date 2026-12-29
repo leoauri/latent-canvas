@@ -1,0 +1,1 @@
+{"models": [{"engine": "onnxruntime", "path": "scale.onnx"}], "inputs": [{"name": "audio", "role": "streamed", "axes": [["batch", 1], ["channel", 1], ["time", 512]]}, {"name": "z", "role": "streamed", "axes": [["batch", 1], ["channel", 4], ["time", 1]]}], "outputs": [{"name": "scaled", "role": "streamed", "axes": [["batch", 1], ["channel", 1], ["time", 512]]}]}

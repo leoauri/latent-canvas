@@ -73,11 +73,18 @@ export function cursor(p) {
   return b && (kindOf(b)?.cursor?.(b, inside(b, p)) || 'grab');
 }
 
-/** The kind of the block it is dropped on is asked first, then the others. */
+/** The kind of the block it is dropped on is asked first, then the others. Each gets the files the ones before left. */
 export async function onDrop(drop, p) {
   const b = blockAt(p) ?? null, mine = kindOf(b);
-  for (const k of [mine, ...blockKinds.all().filter((x) => x.id !== mine?.id)]) if (await k?.onDrop?.(drop, p, b)) return true;
-  return false;
+  const taken = [];
+  for (const k of [mine, ...blockKinds.all().filter((x) => x.id !== mine?.id)]) {
+    const files = drop.files?.filter((f) => !taken.includes(f)) ?? [];
+    if (taken.length && !files.length) break;
+    const took = await k?.onDrop?.({ ...drop, files }, p, b);
+    if (Array.isArray(took)) taken.push(...took);
+    else if (took) return true;
+  }
+  return taken.length ? taken : false;
 }
 
 // ---- drawing ---------------------------------------------------------------------------------

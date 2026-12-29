@@ -1,0 +1,1 @@
+{"models": [{"engine": "onnxruntime", "path": "turn.onnx"}], "inputs": [{"name": "z", "role": "streamed", "axes": [["batch", 1], ["channel", 4], ["time", 1]]}], "outputs": [{"name": "turned", "role": "streamed", "axes": [["batch", 1], ["channel", 4], ["time", 1]]}]}

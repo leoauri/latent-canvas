@@ -32,8 +32,8 @@ the other modules here. So:
 - Say what the hooks are in the README and in the prompt (`registerExtension`), and that nothing is connected yet. The agent
   writes the wiring in the session's own code, for what the user is after.
 
-A module that only joins two others (`joycon-blocks`, `clips-blocks`) is a shortcut, for a combination that is wanted again and
-again. It is separate, it may require both, and it uses only hooks that any other code could use too.
+So there are no modules that only join others. Where a combination is wanted again and again, show the wiring as an example to
+start from, in a file the agent can read (`modules/blocks/examples.md`).
 
 ## Things on the canvas
 
@@ -48,7 +48,7 @@ Prefer the places made for it, so that modules don't conflict with each other or
 
 | to add | use |
 | --- | --- |
-| something on the canvas: drawing, HTML, presses, drops, the overview | `addCanvasItem` (`app/canvas/items.js`) |
+| something on the canvas: drawing, HTML, presses, drops, the overview, what guides can point at (`locate`) | `addCanvasItem` (`app/canvas/items.js`) |
 | a button in the bottom row | `addPill` (`ui/pills.jsx`) |
 | a floating window | `registerWindowKind` (`ui/FloatingWindow.jsx`) |
 | state everyone in the session has | `shared`, `act` (`net/shared.js`) |

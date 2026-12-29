@@ -1,0 +1,1 @@
+{"models": [{"engine": "onnxruntime", "path": "make.onnx"}], "inputs": [{"name": "level", "role": "static", "axes": [["any", 1]]}], "outputs": [{"name": "made", "role": "streamed", "axes": [["batch", 1], ["channel", 1], ["time", 512]]}]}

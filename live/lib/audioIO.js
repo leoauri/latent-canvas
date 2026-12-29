@@ -50,7 +50,8 @@ export function streamInput(id, { meta } = {}) {
 const outputs = new Set(); // open mixers, for outputDelay()
 
 /**
- * The speakers as a consumer: every voice is added into the mix at its own time. Follows the engine: off,
+ * The speakers as a consumer: every voice is added into the mix at its own time, two channels as left and right, any
+ * other number as their mix on both. Follows the engine: off,
  * it takes messages and plays nothing. { handler, stop(), stats() (audioBlocks.js), ready() }
  */
 export function openOutput() {
@@ -73,7 +74,8 @@ export function openOutput() {
   });
   return {
     handler(msg) {
-      if (msg.kind === 'audio') mixer?.push(msg.data, msg.start);
+      if (msg.kind === 'audio' && msg.channels?.length === 2) mixer?.push(msg.channels[0], msg.start, msg.channels[1]);
+      else if (msg.kind === 'audio') mixer?.push(msg.data, msg.start);
       else if (msg.kind === 'flush') mixer?.flush();
     },
     stop: () => (off(), close()),

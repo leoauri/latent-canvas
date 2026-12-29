@@ -19,7 +19,8 @@
 //   draw(ctx, b)      in the block's own coordinates, over its box. Reactive, like a canvas item's
 //   press(b, p, e)    a press at p (in the block; p.sy in screen px): returns a gesture to take it
 //   cursor(b, p)      the CSS cursor there, or nothing for a hand
-//   onDrop(drop, p, b) files or an asset dropped at p (world), on block b or none; as a canvas item's onDrop
+//   onDrop(drop, p, b) files or an asset dropped at p (world), on block b or none; as a canvas item's onDrop:
+//                     true if all is taken, or an array of the files that are
 //   rate(b, port)     how many vectors per second an input takes, if it has a rate, for what records or sends to it
 //   dim(b, port)      how many channels an input takes, if only one number will do, for what makes vectors for it
 //   start(id)         runs while the block exists; returns the function that stops it, also for a reload

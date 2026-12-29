@@ -1,19 +1,33 @@
-// Streaming models on anira: audio or latent frames in, audio or latent frames out. An encoder
-// takes blocks of `hop` audio samples and gives one latent frame per block; a decoder the reverse.
+// Streaming models on anira: any number of streams of audio or latent frames in, and any number out, beside
+// parameters set from outside and values read whole. An encoder takes blocks of `hop` audio samples and gives one
+// latent frame per block, a decoder the reverse; which tensor is what is read from the config (modelIo.js).
 // The page's main thread drives the handler (push_data / pop_data, as the JUCE example does):
 // anira's audio node cannot serve streams at different rates on its two sides.
 //
-// Every unit pushed (an audio block, or a latent frame) gets exactly one unit popped, in order,
-// so the stream stays aligned: a unit whose inference missed (ANIRA_MISSED) is popped and passed
+// A model runs unit by unit. One unit (an audio block, or a latent frame) goes in on every streamed input at
+// once, and gets exactly one unit popped on every streamed output, in order, so the streams stay aligned:
+// a unit whose inference missed (ANIRA_MISSED) is popped and passed
 // on like any other (zeros, flagged `missed`), never waited for. Pops are lazy so main-thread
 // stalls don't turn into misses: a unit is popped once it is available, or once it is overdue.
+//
+// Several streamed inputs: a unit is pushed when every input has its part of it, all from the same stretch of time.
+// Absence is not data, so while a required input has nothing, the model doesn't run, and what the others have for
+// that time is dropped; zeros are never made up for it. The one exception is an input that the meta file lists as
+// `optional`: there the model's maker says that zeros mean "nothing", and it gets them while no stream is open.
+// Parameters are not streams: one that nobody sets has its default.
+//
+// A model without streamed inputs makes a unit whenever its voice is told to (tick); one without streamed outputs
+// only has values.
 import {
-  ModelConfig, ContractHandle, Pipeline, InferenceHandler, heap, layout, anira_status, ANIRA_DTYPE_F32,
-  ONNXRUNTIME_WEB_ENGINE_ID,
+  ModelConfig, ContractHandle, Pipeline, InferenceHandler, heap, layout, anira_status, ONNXRUNTIME_WEB_ENGINE_ID,
+  ANIRA_DTYPE_F32, ANIRA_DTYPE_F64, ANIRA_DTYPE_I8, ANIRA_DTYPE_U8, ANIRA_DTYPE_I16, ANIRA_DTYPE_I32, ANIRA_DTYPE_I64, ANIRA_DTYPE_BOOL8,
 } from '@anira-project/anira';
 import { aniraCore, workersStarted } from './anira.js';
 import { fixOnnxShapes } from './onnxShapes.js';
 import { createResampler } from './resample.js';
+import { describeIo, framesOf, readIo } from './modelIo.js';
+import { mixOf } from './streams.js';
+import { SAMPLE_RATE } from './audio.js';
 
 const OVERDUE_MS = 300; // pop (and count as missed) a unit not available this long after its push
 const PREPARED_VOICES = 4; // handlers prepared at load, so that many streams start without a stall
@@ -21,6 +35,16 @@ const PREPARED_VOICES = 4; // handlers prepared at load, so that many streams st
 // arrive back to back. The contracts declare that as the host's burst (anira sizes the latency and
 // the inferences in flight for it), in units of the input: a push still carries one unit.
 const BURST_UNITS = 3;
+const USUAL_UNIT_RATE = 50; // inferences per second to prepare for, where the model has no rate of its own
+const WAIT_S = 2; // how long an input's units are kept for the other inputs to catch up
+
+// The element types of tensors: numbers go in and come out as they are (an int16 of audio is not scaled).
+const DTYPES = {
+  float32: [ANIRA_DTYPE_F32, Float32Array], float64: [ANIRA_DTYPE_F64, Float64Array],
+  int8: [ANIRA_DTYPE_I8, Int8Array], uint8: [ANIRA_DTYPE_U8, Uint8Array], int16: [ANIRA_DTYPE_I16, Int16Array], int32: [ANIRA_DTYPE_I32, Int32Array],
+  int64: [ANIRA_DTYPE_I64, BigInt64Array], bool8: [ANIRA_DTYPE_BOOL8, Uint8Array], bool: [ANIRA_DTYPE_BOOL8, Uint8Array],
+};
+const converter = (Type) => (Type === Float32Array || Type === Float64Array ? null : Type === BigInt64Array ? (x) => BigInt(Math.round(x)) : Math.round);
 
 const basename = (p) => String(p).split(/[\\/]/).pop();
 
@@ -29,16 +53,8 @@ const basename = (p) => String(p).split(/[\\/]/).pop();
  * anira) or a `*.model.json` (3.x), its model file(s), and an optional meta file (`*.meta.json`,
  * or `*_meta.json` / `meta.json`, such as an `export_meta.json`).
  *
- * The meta contract (every key optional):
- * - `sample_rate`: the model's own audio rate (audio is resampled to and from the context's).
- * - `model`: a display name for the layer.
- * - `control`: an array naming the channels of the streamed input, in order, when that input is a
- *   control tensor (channels x samples per unit) rather than mono audio. Its length must equal the
- *   input's channel extent. Channels named `time_s` are filled by the host (seconds since the
- *   voice's first unit, per sample); every other channel is fed from the latent frame reaching the
- *   model, in order, held over the unit's samples. The model then takes latents of `input.dim`
- *   (the fed channels) at one frame per unit, beside `input.channels` (the tensor's width).
- * - Others (`latent_channels`, `quantum`, ...) are kept on `model.meta` and not read here.
+ * `io`: its inputs and outputs, as modelIo.js reads them from the config and the meta file (its comment has the meta
+ * contract), or null and why in `problem`: loading it then says the same, or anira makes sense of what this can't read.
  * @param {Map<string, Blob>} files
  */
 export async function describeModel(files) {
@@ -47,7 +63,26 @@ export async function describeModel(files) {
   if (!configName) throw new Error(`no model config (*.anira.json or *.model.json) among: ${names.join(', ') || 'no files'}`);
   const metaName = names.find((n) => /(^|[._])meta\.json$/i.test(n));
   const meta = metaName ? JSON.parse(await files.get(metaName).text()) : {};
-  return { configName, configText: await files.get(configName).text(), meta };
+  const configText = await files.get(configName).text();
+  let io = null, problem;
+  try {
+    io = readIo(configText, meta, SAMPLE_RATE);
+  } catch (e) {
+    problem = String(e?.message || e);
+  }
+  return { configName, configText, meta, io, problem };
+}
+
+/**
+ * What tells the inference Workers (src/anira-worker.js) which loaded model a file belongs to: a last field of the ONNX file, its
+ * description, with the address of a word in the shared memory. The word is 1 until the model is destroyed. It is never freed, so no
+ * two models get the same.
+ */
+function modelMark(m) {
+  const cell = m._malloc(4);
+  heap(m).HEAP32[cell / 4] = 1;
+  const text = new TextEncoder().encode(`redaw-model:${String(cell).padStart(12, '0')}`);
+  return { bytes: Uint8Array.from([(6 << 3) | 2, text.length, ...text]), over: () => void (heap(m).HEAP32[cell / 4] = 0) };
 }
 
 /**
@@ -75,33 +110,16 @@ function upgradeStatePairs(text, config) {
 }
 
 /**
- * A streamed tensor's side: 'audio' (mono, `samples` per unit) or 'latent' (`channels` wide, one
- * frame per unit). An input named channel by channel by meta.control is 'latent' too: one frame of
- * `dim` values per unit, written into the control tensor (see describeModel).
- */
-function sideOf(spec, which, control) {
-  const ax = {};
-  for (const [name, n] of spec.axes ?? []) ax[name] = n;
-  const channels = ax.channel ?? 1, samples = ax.time ?? 1;
-  if (samples === 1) return { kind: 'latent', channels, samples, dim: channels };
-  // A control input (meta.control names its channels): the host fills `time_s`, the other channels
-  // are one latent frame (`dim` wide) held over the unit's samples.
-  if (which === 'input' && control?.length === channels) return { kind: 'latent', channels, samples, control, dim: control.filter((n) => n !== 'time_s').length };
-  if (channels !== 1) throw new Error(`${which}: ${channels}-channel audio is not supported (mono only)`);
-  return { kind: 'audio', channels, samples };
-}
-
-/**
  * Loads a model and prepares handlers for it at `sampleRate`, one per voice (a stateful model
  * needs its own state per stream, and so its own handler).
- * The result's `input` / `output` say what flows on each side: { kind, channels, samples, dim } per
- * unit (`dim`: a latent side's frame width; `control`: a control input's channel names). A voice's push(Float32Array(channels * samples), start) takes one input unit
- * (channel-major); its outputs carry the `start` pushed with the input unit they answer.
+ * The result's `inputs` / `outputs` say what flows on each side, `params` and `values` what is set and read whole
+ * (modelIo.js describeIo); `input` / `output` are the first of each, or null.
  * `onStatus(text)` says what it is waiting for while it loads.
  */
 export async function createStreamModel({ files, sampleRate, onStatus }) {
   const { configText, configName, meta } = await describeModel(files);
   const { anira, context } = await aniraCore();
+  const mark = modelMark(anira.module);
   let shapes = null; // the config's tensor extents, written into ONNX files' symbolic dimensions
   const load = (json, fetchModel) =>
     ModelConfig.fromJson(anira, json, {
@@ -112,46 +130,53 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
         const f = files.get(name);
         if (!f) throw new Error(`model file ${name} was not dropped with ${configName}`);
         if (!shapes || !/\.onnx$/i.test(name)) return new Response(f);
-        return new Response(fixOnnxShapes(new Uint8Array(await f.arrayBuffer()), shapes));
+        return new Response(new Blob([fixOnnxShapes(new Uint8Array(await f.arrayBuffer()), shapes), mark.bytes]));
       },
     });
   const v3 = upgradeStatePairs(configText, await load(configText, () => false));
-  const streamed = (list) => list.filter((s) => (s.role ?? 'streamed') === 'streamed');
-  const [inSpec, ...moreIn] = streamed(v3.inputs ?? []);
-  const [outSpec, ...moreOut] = streamed(v3.outputs ?? []);
-  if (!inSpec || !outSpec) throw new Error('the model needs a streamed input and a streamed output');
-  if (moreIn.length || moreOut.length) throw new Error('models with several streamed inputs or outputs are not supported yet');
-  const input = sideOf(inSpec, 'input', Array.isArray(meta.control) ? meta.control : null), output = sideOf(outSpec, 'output');
-  if (input.kind === output.kind && !input.control) throw new Error(`${input.kind} to ${output.kind} models are not supported yet (only encoders, decoders and control models)`);
-  if (Array.isArray(meta.control) && !input.control) throw new Error(`meta.control names ${meta.control.length} channels, the model's input has ${input.channels}`);
-  if (input.control && !input.dim) throw new Error('meta.control names no channel the latents feed (every one is time_s)');
+  const io = describeIo(v3, meta, sampleRate);
+  const { inputs, outputs, params, values } = io;
   // The model runs at its own rate inside; its audio is resampled to and from the context's.
-  const modelRate = meta.sample_rate || sampleRate;
-  const ratio = sampleRate / modelRate; // context frames per model sample
-  const hop = input.samples > 1 ? input.samples : output.samples; // audio samples per latent frame
-  const inSlot = v3.inputs.indexOf(inSpec), outSlot = v3.outputs.indexOf(outSpec);
+  const { unitRate } = io;
+  const specs = { in: v3.inputs ?? [], out: v3.outputs ?? [] };
+  const dtypeOf = (spec) => {
+    const t = DTYPES[spec.dtype ?? 'float32'];
+    if (!t) throw new Error(`${spec.name}: tensors of ${spec.dtype} are not supported here (${Object.keys(DTYPES).join(', ')} are)`);
+    return t;
+  };
+  for (const t of [...inputs, ...params]) dtypeOf(specs.in[t.slot]);
+  for (const t of [...outputs, ...values]) dtypeOf(specs.out[t.slot]);
+  // The tensor the contract's host blocks count in: the one the config names, else anira's default.
+  const anchor = [...inputs, ...outputs].find((t) => t.name === v3.anchor) ?? inputs[0] ?? outputs[0];
 
   // ONNX models run on the ONNX Runtime Web engine of anira's worker module (several threads per
   // inference); anira's built-in ONNX Runtime runs one thread here, too slow for the decoder.
   for (const entry of v3.models ?? []) if (/^onnx/i.test(entry.engine ?? '') || /\.onnx$/i.test(entry.path ?? '')) entry.engine = ONNXRUNTIME_WEB_ENGINE_ID;
   const extentsOf = (spec) => (spec.axes ?? []).map(([, n]) => n);
-  shapes = { inputs: v3.inputs.map(extentsOf), outputs: v3.outputs.map(extentsOf) };
+  shapes = { inputs: specs.in.map(extentsOf), outputs: specs.out.map(extentsOf) };
   const config = await load(JSON.stringify(v3));
-  const hostRate = (modelRate * input.samples) / hop; // host blocks count the anchor's (the input's) units
+  const hostRate = (unitRate ?? USUAL_UNIT_RATE) * anchor.samples;
   const m = anira.module;
   const handlers = []; // every handler made, for destroy
+  const settings = new Map(params.map((p) => [p.name, p.value])); // what the parameters are set to
+  const setOn = (handler, p) => {
+    const spec = specs.in[p.slot], [, Type] = dtypeOf(spec), convert = converter(Type);
+    handler.setStaticInput(p.slot, Type.from(settings.get(p.name), convert ?? ((x) => x)));
+  };
+  const latenciesOf = (handler) => outputs.map((t) => handler.getLatency(t.slot));
 
   /** A prepared handler under `hard` (a contract's "hard" object). */
   function prepareHandler(hard) {
     const contract = ContractHandle.fromJson(anira, JSON.stringify({ hard: { on_miss: 'zeros', ...hard } }));
     try {
-      contract.hardHostBlocks(input.samples, BURST_UNITS * input.samples, hostRate);
+      contract.hardHostBlocks(anchor.samples, BURST_UNITS * anchor.samples, hostRate);
       const pipeline = Pipeline.create(anira).addInference(config).addEngine(ONNXRUNTIME_WEB_ENGINE_ID);
       const handler = InferenceHandler.create(context, pipeline);
       pipeline.destroy();
       handlers.push(handler);
+      for (const p of params) setOn(handler, p);
       const plan = handler.prepare(contract).plans()[handler.getPlan()];
-      return { handler, plan, latency: handler.getLatency(outSlot) };
+      return { handler, plan, latencies: latenciesOf(handler) };
     } finally {
       contract.destroy();
     }
@@ -161,9 +186,9 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
   function rePrepare(entry, ms) {
     const contract = ContractHandle.fromJson(anira, JSON.stringify({ hard: { on_miss: 'zeros', budget: { ms }, warmup: 'none' } }));
     try {
-      contract.hardHostBlocks(input.samples, BURST_UNITS * input.samples, hostRate);
+      contract.hardHostBlocks(anchor.samples, BURST_UNITS * anchor.samples, hostRate);
       entry.handler.prepare(contract);
-      entry.latency = entry.handler.getLatency(outSlot);
+      entry.latencies = latenciesOf(entry.handler);
     } finally {
       contract.destroy();
     }
@@ -178,126 +203,175 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
   } catch (e) {
     for (const h of handlers) h.destroy();
     config.destroy();
+    mark.over();
     throw e;
   }
   const { plan } = first;
   // The warm-up measured one inference running alone. Voices run in parallel and slow each other
   // down, so every voice gets a budget with headroom, up to most of a hop: a longer latency,
   // which the mixer's delay covers.
-  const hopMs = (1000 * hop) / modelRate;
+  const hopMs = 1000 / (unitRate ?? USUAL_UNIT_RATE);
   const budgetMs = Math.round(Math.min(0.9 * hopMs, Math.max(3 * plan.budgetMs, 0.5 * hopMs)) * 10) / 10;
   try {
     rePrepare(first, budgetMs);
   } catch (e) {
     for (const h of handlers) h.destroy();
     config.destroy();
+    mark.over();
     throw e;
   }
-  const latency = first.latency;
 
   /** A voice: one handler (its own state) and its host memory, driven by push(). */
-  function makeVoice({ handler, latency: lat }) {
-    // Host memory: one input unit, one output unit, two tensor records, their shapes, scratch.
+  function makeVoice({ handler, latencies }) {
+    // Host memory: a tensor record for every slot of both sides (in slot order: a push takes all inputs at once), each
+    // with its shape and a unit of data, and scratch.
     const T = layout.anira_tensor.size;
-    const inN = input.channels * input.samples, outN = output.channels * output.samples;
-    const base = m._malloc(4 * inN + 4 * outN + 2 * T + 32 + 8 + 16);
-    const inData = base, outData = inData + 4 * inN;
-    const inT = (outData + 4 * outN + 7) & ~7, outT = inT + T;
-    const inShape = outT + T, outShape = inShape + 16, scratch = outShape + 16;
-    let h = heap(m);
-    h.HEAP64.set([BigInt(input.channels), BigInt(input.samples)], inShape / 8);
-    h.HEAP64.set([BigInt(output.channels), BigInt(output.samples)], outShape / 8);
-    m._anira_tensor_init_host(inT, inData, ANIRA_DTYPE_F32, 2, inShape);
-    m._anira_tensor_init_host(outT, outData, ANIRA_DTYPE_F32, 2, outShape);
+    const nIn = specs.in.length, nOut = specs.out.length;
+    const sized = (t, spec, shape) => ({ ...t, shape, n: shape.reduce((a, n) => a * n, 1), dtype: dtypeOf(spec) });
+    const block = (list, side) => list.map((t) => sized(t, specs[side][t.slot], [t.channels, t.samples]));
+    const ins = block(inputs, 'in');
+    const outs = block(outputs, 'out').map((t, i) => ({ ...t, seed: 0, latency: latencies[i], pending: [] })); // pending: { at: performance.now(), start } per unit not yet answered; seed: samples of the latency's seeded zeros still to discard
+    const reads = values.map((t) => sized(t, specs.out[t.slot], (specs.out[t.slot].axes ?? []).map(([, n]) => n)));
+    let size = (nIn + nOut) * T + 16;
+    const place = (t) => ((t.shapeAt = size), (size += 8 * Math.max(1, t.shape.length)), (t.dataAt = size), (size += (t.n * t.dtype[1].BYTES_PER_ELEMENT + 7) & ~7));
+    const all = [...ins, ...outs, ...reads];
+    all.forEach(place);
+    const base = m._malloc(size + 8), top = (base + 7) & ~7;
+    const inT = top, outT = inT + nIn * T, scratch = outT + nOut * T;
+    const init = (t, at) => {
+      heap(m).HEAP64.set(t.shape.map(BigInt), (top + t.shapeAt) / 8);
+      m._anira_tensor_init_host(at, top + t.dataAt, t.dtype[0], t.shape.length, top + t.shapeAt);
+    };
+    for (let i = 0; i < nIn; i++) {
+      heap(m).HEAP64[scratch / 8] = 0n;
+      m._anira_tensor_init_host(inT + i * T, 0, ANIRA_DTYPE_F32, 1, scratch); // an empty tensor: a slot a push leaves out
+    }
+    for (const t of ins) init(t, inT + t.slot * T);
+    for (const t of [...outs, ...reads]) init(t, outT + t.slot * T);
+    const memory = (t) => new t.dtype[1](heap(m).HEAPU32.buffer, top + t.dataAt, t.n); // made anew: the heap can grow
+    const read = (t) => Float32Array.from(memory(t), Number);
     const native = handler.native();
 
-    let pending = []; // { at: performance.now(), start } per pushed unit not yet answered
-    let seed = 0; // samples of the latency's seeded zeros still to discard
-    let onOutput = null;
-    /** Points the output tensor at `n` samples (a whole unit, or the seed's remainder). */
-    const outSamples = (n) => {
-      heap(m).HEAP64[outShape / 8 + 1] = BigInt(n);
-      m._anira_tensor_init_host(outT, outData, ANIRA_DTYPE_F32, 2, outShape);
-    };
+    let onOutput = null, onValues = null;
+    let was = null; // the values before this stream: anira gives those of the last one until it has new ones
+    /** Points an output's tensor at `n` samples (a whole unit, or the seed's remainder). */
+    const outSamples = (t, n) => init({ ...t, shape: [t.channels, n] }, outT + t.slot * T);
     // offline: a render that waits for every unit (render()): nothing is ever popped as overdue.
     const voice = { units: 0, missed: 0, errors: 0, lastError: null, lastPush: 0, offline: false };
 
-    const available = () => {
-      m._anira_handler_get_available_samples(native, outSlot, 0, scratch);
+    const available = (slot) => {
+      m._anira_handler_get_available_samples(native, slot, 0, scratch);
       return heap(m).HEAPU32[scratch / 4];
     };
     const fail = (where, st) => {
       voice.errors++;
       voice.lastError = `${where}: ${anira.abi.anira_status_string(st) ?? st}`;
     };
+    const pop = (t) => m._anira_handler_pop_data(native, outT + t.slot * T, t.slot, scratch + 4);
 
     /**
-     * Pops every unit that is available or overdue, oldest first. The output ring starts with the
+     * Pops every unit of an output that is available or overdue, oldest first. The output ring starts with the
      * latency's seeded zeros (any number of samples, not always whole units): those are discarded
      * first, the remainder of a unit in one short pop, so every later pop is one whole unit that
      * answers the oldest pending input unit.
      */
-    function drain() {
-      if (!onOutput || !pending.length) return;
+    function drainOutput(t, output) {
+      if (!t.pending.length) return;
       const now = performance.now();
-      let avail = available();
-      while (seed > 0) {
-        const n = seed % output.samples || output.samples;
+      let avail = available(t.slot);
+      while (t.seed > 0) {
+        const n = t.seed % t.samples || t.samples;
         if (avail < n) return;
-        if (n !== output.samples) outSamples(n);
-        const st = m._anira_handler_pop_data(native, outT, outSlot, scratch + 4);
-        if (n !== output.samples) outSamples(output.samples);
-        if (st !== anira_status.ANIRA_OK) return void fail('pop (latency)', st);
-        seed -= n;
+        if (n !== t.samples) outSamples(t, n);
+        const st = pop(t);
+        if (n !== t.samples) outSamples(t, t.samples);
+        if (st !== anira_status.ANIRA_OK) return void fail(`pop ${t.name} (latency)`, st);
+        t.seed -= n;
         avail -= n;
       }
-      while (pending.length) {
-        const due = avail >= output.samples || (!voice.offline && now - pending[0].at > OVERDUE_MS);
+      while (onOutput && t.pending.length) {
+        const due = avail >= t.samples || (!voice.offline && now - t.pending[0].at > OVERDUE_MS);
         if (!due) break;
-        const st = m._anira_handler_pop_data(native, outT, outSlot, scratch + 4);
+        const st = pop(t);
         if (st !== anira_status.ANIRA_OK && st !== anira_status.ANIRA_MISSED) {
-          fail('pop', st);
+          fail(`pop ${t.name}`, st);
           break; // a failure (not a miss): try again with the next push
         }
-        avail = Math.max(0, avail - output.samples);
-        const { start } = pending.shift();
-        voice.units++;
-        if (st === anira_status.ANIRA_MISSED) voice.missed++;
-        h = heap(m);
-        onOutput(h.HEAPF32.slice(outData / 4, outData / 4 + outN), { missed: st === anira_status.ANIRA_MISSED, start });
+        // Without streamed inputs a pop also orders the next unit, which may have been collected with it.
+        avail = ins.length ? Math.max(0, avail - t.samples) : available(t.slot);
+        const { start } = t.pending.shift(), missed = st === anira_status.ANIRA_MISSED;
+        if (output === 0) voice.units++, missed && voice.missed++;
+        onOutput(read(t), { missed, start, output });
       }
     }
 
-    /** One input unit (channel-major); false if it was refused. */
-    voice.push = (data, start) => {
-      if (!onOutput) return false;
-      h = heap(m);
-      if (input.control) {
-        // time_s: seconds since the voice's first unit, running on through the unit's samples.
-        voice.t0 ??= start;
-        const t = (start - voice.t0) / sampleRate, o = inData / 4;
-        let k = 0;
-        for (const [c, name] of input.control.entries()) {
-          const x = name === 'time_s' ? null : data[k++];
-          for (let i = 0; i < input.samples; i++) h.HEAPF32[o + c * input.samples + i] = x ?? t + i / modelRate;
-        }
-      } else h.HEAPF32.set(data.length === inN ? data : data.subarray(0, inN), inData / 4);
-      const st = m._anira_handler_push_data(native, inT, inSlot);
-      if (st < 0) return (fail('push', st), false);
+    /** The values as they are now, when they changed; none before the stream's first inference is done. */
+    function readValues() {
+      if (!onValues || !reads.length || !voice.lastPush) return;
+      if (!outs.length) available(reads[0].slot); // collects what is done; with streamed outputs drainOutput did
+      let changed = false;
+      const now = reads.map((t, i) => {
+        const st = m._anira_handler_get_static_output(native, t.slot, outT + t.slot * T);
+        if (st < 0) return (fail(`read ${t.name}`, st), was[i]);
+        const v = read(t);
+        if (v.some((x, k) => x !== was[i][k])) changed = true;
+        return v;
+      });
+      if (!changed && (voice.told || (voice.units === voice.unitsBefore && performance.now() - voice.firstPush < OVERDUE_MS))) return;
+      was = now;
+      voice.told = true;
+      onValues(Object.fromEntries(reads.map((t, i) => [t.name, now[i]])));
+    }
+
+    function drain() {
+      outs.forEach((t, i) => onOutput && drainOutput(t, i));
+      if (onOutput) readValues();
+    }
+
+    const pushed = (start) => {
       voice.lastPush = performance.now();
-      pending.push({ at: voice.lastPush, start });
+      voice.firstPush ||= voice.lastPush;
+      for (const t of outs) t.pending.push({ at: voice.lastPush, start });
       drain();
       return true;
     };
+    /** One unit of every streamed input (channel-major; null: zeros, for an optional one); false if it was refused. */
+    voice.push = (units, start) => {
+      if (!onOutput) return false;
+      ins.forEach((t, i) => {
+        const data = units[i], to = memory(t), convert = converter(t.dtype[1]);
+        if (!data) to.fill(t.dtype[1] === BigInt64Array ? 0n : 0);
+        else if (t.control) {
+          // time_s: seconds since the voice's first unit, running on through the unit's samples.
+          voice.t0 ??= start;
+          const s = (start - voice.t0) / sampleRate, rate = io.unitRate * t.samples;
+          let k = 0;
+          for (const [c, name] of t.control.entries()) {
+            const x = name === 'time_s' ? null : data[k++];
+            for (let j = 0; j < t.samples; j++) to[c * t.samples + j] = x ?? s + j / rate;
+          }
+        } else if (convert) for (let j = 0; j < t.n; j++) to[j] = convert(data[j]);
+        else to.set(data.length === t.n ? data : data.subarray(0, t.n));
+      });
+      const st = m._anira_handler_push_data_multi(native, inT, nIn);
+      if (st < 0) return (fail('push', st), false);
+      return pushed(start);
+    };
+    /** Without streamed inputs: the unit that starts at `start` is wanted. */
+    voice.tick = (start) => !!onOutput && pushed(start);
     voice.drain = drain;
-    voice.inFlight = () => pending.length;
+    voice.inFlight = () => Math.max(0, ...outs.map((t) => t.pending.length));
     /** Starts a new stream: zero state, empty rings (anira_handler_reset). */
-    voice.begin = (fn) => {
+    voice.begin = (fn, valuesFn) => {
       m._anira_handler_reset(native);
-      pending = [];
+      for (const t of outs) (t.pending = []), (t.seed = t.latency);
       voice.t0 = null;
-      seed = lat;
+      voice.lastPush = voice.firstPush = 0;
+      voice.told = false;
+      voice.unitsBefore = voice.units;
+      was = reads.map((t) => (m._anira_handler_get_static_output(native, t.slot, outT + t.slot * T), read(t)));
       onOutput = fn;
+      onValues = valuesFn;
     };
     voice.end = () => ((onOutput = null), (voice.offline = false));
     voice.free = () => m._free(base);
@@ -318,74 +392,161 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
   const RENDER_WINDOW = BURST_UNITS;
   const RENDER_POLL_MS = 2; // how often an offline render looks for finished units (browsers clamp to ~4 ms)
   let alive = true;
-  const unitFrames = hop * ratio; // context frames per latent frame
+  const unitFrames = unitRate ? sampleRate / unitRate : null; // context frames per unit
 
   /**
-   * Context-rate audio in chunks of any length -> model-rate units of input.samples, each with
-   * the context frame it starts at. A chunk not following on from the last restarts the stream.
+   * Context-rate audio in chunks of any length -> model-rate units of tensor `t`, each with
+   * the context frame it starts at. A chunk not following on from the last restarts the stream, at the first
+   * frame from its start on that `snap` allows. Takes the channels as [Float32Array], or one Float32Array for mono.
    */
-  function audioIn(pushUnit) {
-    let rs = null, s0 = 0, inCount = 0, unit = null, n = 0, outCount = 0;
+  function audioIn(t, unitLen, pushUnit, snap) {
+    const rate = sampleRate * (t.samples / unitLen), ratio = unitLen / t.samples; // context frames per model sample
+    let rs = null, s0 = 0, expect = 0, skip = 0, unit = null, n = 0, outCount = 0;
     return (data, start) => {
-      if (!rs || Math.abs(start - (s0 + inCount)) > 1) {
-        rs = ratio === 1 ? { push: (x) => x } : createResampler(sampleRate, modelRate);
-        (s0 = start), (inCount = 0), (unit = new Float32Array(input.samples)), (n = 0), (outCount = 0);
+      let chans = Array.isArray(data) ? data : [data];
+      if (chans.length !== t.channels) chans = t.channels === 1 ? [mixOf(chans)] : Array(t.channels).fill(mixOf(chans));
+      if (!rs || Math.abs(start - expect) > 1) {
+        s0 = snap(start);
+        rs = chans.map(() => (Math.abs(ratio - 1) < 1e-9 ? { push: (x) => x } : createResampler(sampleRate, rate)));
+        (skip = Math.round(s0 - start)), (unit = new Float32Array(t.channels * t.samples)), (n = 0), (outCount = 0), (expect = start);
       }
-      inCount += data.length;
-      const x = rs.push(data);
-      for (let i = 0; i < x.length; ) {
-        const k = Math.min(input.samples - n, x.length - i);
-        unit.set(x.subarray(i, i + k), n);
+      expect += chans[0].length;
+      const drop = Math.min(skip, chans[0].length);
+      skip -= drop;
+      const x = chans.map((c, i) => rs[i].push(drop ? c.subarray(drop) : c));
+      for (let i = 0; i < x[0].length; ) {
+        const k = Math.min(t.samples - n, x[0].length - i);
+        x.forEach((c, j) => unit.set(c.subarray(i, i + k), j * t.samples + n));
         (n += k), (i += k);
-        if (n === input.samples) {
+        if (n === t.samples) {
           pushUnit(unit, Math.round(s0 + outCount * ratio));
-          outCount += input.samples;
-          (unit = new Float32Array(input.samples)), (n = 0);
+          outCount += t.samples;
+          (unit = new Float32Array(t.channels * t.samples)), (n = 0);
         }
       }
     };
   }
 
-  /** Model-rate audio units out -> context-rate chunks, each with its context start frame. */
-  function audioOut(onOut) {
-    if (ratio === 1) return onOut;
+  /** Model-rate audio units out -> context-rate chunks, each with its context start frame, and `channels` if there are several. */
+  function audioOut(t, unitLen, onOut) {
+    const rate = sampleRate * (t.samples / unitLen), same = Math.abs(rate - sampleRate) < 1e-6;
     let rs = null, s0 = 0, expect = null, count = 0;
     return (data, info) => {
-      if (expect === null || Math.abs(info.start - expect) > 1) (rs = createResampler(modelRate, sampleRate)), (s0 = Math.round(info.start)), (count = 0);
-      expect = info.start + unitFrames;
-      const y = rs.push(data);
-      if (!y.length) return;
-      onOut(y, { ...info, start: s0 + count });
-      count += y.length;
+      let y = Array.from({ length: t.channels }, (_, c) => data.subarray(c * t.samples, (c + 1) * t.samples));
+      if (!same) {
+        if (expect === null || Math.abs(info.start - expect) > 1) (rs = y.map(() => createResampler(rate, sampleRate))), (s0 = Math.round(info.start)), (count = 0);
+        expect = info.start + unitLen;
+        y = y.map((c, i) => rs[i].push(c));
+        if (!y[0].length) return;
+        info = { ...info, start: s0 + count };
+        count += y[0].length;
+      }
+      onOut(mixOf(y), y.length > 1 ? { ...info, channels: y } : info);
+    };
+  }
+
+  /** Units of latents out -> frames, each with its own start (mostly one per unit). */
+  function latentOut(t, unitLen, onOut) {
+    if (t.samples === 1) return onOut;
+    return (data, info) => {
+      for (let i = 0; i < t.samples; i++) onOut(Float32Array.from({ length: t.dim }, (_, c) => data[c * t.samples + i]), { ...info, start: info.start + (i * unitLen) / t.samples });
+    };
+  }
+  /** What a raw voice's outputs go through on their way out. */
+  const outlet = (unitLen, onOut) => {
+    const to = outputs.map((t) => (t.kind === 'audio' ? audioOut : latentOut)(t, unitLen, onOut));
+    return (data, info) => to[info.output](data, info);
+  };
+
+  /**
+   * Puts the units of several inputs together: unit k of each, once all have it. What some input has no unit for is
+   * dropped, except for an optional one no stream is open on (absent).
+   */
+  function joiner(push) {
+    const queues = inputs.map(() => []), absent = inputs.map(() => true);
+    const longest = Math.ceil(WAIT_S * (unitRate ?? USUAL_UNIT_RATE));
+    const free = (i) => inputs[i].optional && absent[i];
+    function pump() {
+      for (;;) {
+        if (queues.some((q, i) => !q.length && !free(i))) return;
+        const heads = queues.filter((q, i) => q.length && !free(i)).map((q) => q[0].k);
+        if (!heads.length) return;
+        const k = Math.max(...heads);
+        for (const q of queues) while (q.length && q[0].k < k) q.shift();
+        if (queues.some((q, i) => q[0]?.k !== k && !free(i))) continue;
+        const units = queues.map((q) => (q[0]?.k === k ? q.shift() : null));
+        push(units.map((u) => u?.data ?? null), units.find((u) => u).start);
+      }
+    }
+    return {
+      add(i, k, data, start) {
+        queues[i].push({ k, data, start });
+        if (queues[i].length > longest) queues[i].shift();
+        pump();
+      },
+      /** Whether no stream is open on input i. */
+      absent: (i, is) => absent[i] !== is && ((absent[i] = is), pump()),
     };
   }
 
   return {
-    input, output, latency, modelRate,
-    /** Context frames per latent frame (not always whole when the rates differ). */
+    inputs, outputs, params, values,
+    input: inputs[0] ?? null, output: outputs[0] ?? null,
+    latency: first.latencies[0] ?? 0,
+    modelRate: io.hop ? unitRate * io.hop : null,
+    /** Context frames per unit, so per latent frame (not always whole when the rates differ); null: the model has no rate of its own. */
     hop: unitFrames,
     sampleRate,
-    /** Latent frames per second. */
-    rate: modelRate / hop,
+    /** Units per second: latent frames, where a unit has one. null: as many as come in. */
+    rate: unitRate,
     meta,
     /** The warm-up's figures (one inference alone), and the budget every voice runs with. */
     plan: plan && { budgetMs, measuredMs: plan.budgetMs, medianMs: plan.medianMs, rtFactor: plan.rtFactor, rtVerdict: plan.rtVerdict },
+    /** Sets a parameter (a number, or one per element) for every voice, from the next inference on; null: its default. */
+    setParam(name, value) {
+      const p = params.find((x) => x.name === name);
+      if (!p) throw new Error(`the model has no parameter ${name}`);
+      const v = value == null ? p.value : Array.from([value].flat());
+      if (v.length !== p.size) throw new Error(`${name} takes ${p.size} values, not ${v.length}`);
+      if (!alive || v.every((x, i) => x === settings.get(name)[i])) return;
+      settings.set(name, v);
+      for (const h of handlers) setOn(h, p);
+    },
     /**
      * A voice for one stream: { push(data, start), inFlight(), end() }. Its outputs go to onOutput(data,
-     * { missed, start }) in stream order, one per input unit (the latency's seeded zeros are
-     * discarded). Prepared handlers are reused, from a fresh state; more are made on demand
+     * { missed, start, output }) in stream order, one per input unit (the latency's seeded zeros are
+     * discarded); `output`: which of `outputs`; audio of several channels has them in `channels`, and their mix as data.
+     * push takes audio in chunks of any length (or [Float32Array], one per channel), latents a unit at a time.
+     * With several streamed inputs, give each its own: pushTo(i, data, start), latents at the starts that snap(frame)
+     * allows (the first one from a frame on), and say absent(i, true or false) as streams come and go.
+     * Without any, tick(start) makes the unit that starts there. onValues({ name: Float32Array }): the model's values,
+     * whenever they change. `unitFrames`: context frames per unit, for a model without a rate of its own.
+     * Prepared handlers are reused, from a fresh state; more are made on demand
      * (which blocks the page for the new handler's warm-up).
      */
-    voice(onOutput) {
+    voice(onOutput, { onValues, unitFrames: len = unitFrames ?? sampleRate / USUAL_UNIT_RATE } = {}) {
       if (!alive) throw new Error('the model was destroyed');
       const v = idle.shift() ?? grow(); // the longest idle: its last stream's inferences are long done
-      let push = (data, start) => v.push(data, start);
-      if (output.kind === 'audio') v.begin(audioOut(onOutput));
-      else v.begin(onOutput);
-      if (input.kind === 'audio') push = audioIn(push);
+      v.begin(outlet(len, onOutput), onValues);
       busy.add(v);
+      // Several inputs are cut at the same places: a grid of units from the first frame that comes in.
+      const several = inputs.length > 1 && joiner((units, start) => v.push(units, start));
+      let origin = null;
+      const snap = (start) => {
+        if (!several) return start;
+        origin ??= start;
+        return origin + Math.ceil((start - origin) / len - 1e-6) * len;
+      };
+      const feeds = inputs.map((t, i) => {
+        const unit = several ? (data, start) => several.add(i, Math.round((start - origin) / len), data, start) : (data, start) => v.push([data], start);
+        return t.kind === 'audio' ? audioIn(t, len, unit, snap) : unit;
+      });
       return {
-        push,
+        push: (data, start) => feeds[0](data, start),
+        pushTo: (i, data, start) => feeds[i](data, start),
+        snap,
+        absent: (i, is) => several && several.absent(i, is),
+        tick: (start) => v.tick(start),
         /** Units pushed and not yet out. */
         inFlight: () => v.inFlight(),
         end() {
@@ -398,29 +559,43 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
     /**
      * Offline: runs a whole stream through a fresh voice as fast as the inferences go, not at the
      * pace of the clock. Each unit is waited for, so none misses (unlike a live voice, which pops a
-     * unit that is late as zeros). Takes context-rate mono audio (Float32Array) for an encoder, or
-     * latent frames (Float32Array of n * channels, frame-major) for a decoder. Resolves to
-     * { data, frames, missed, ms }: latent frames (n * channels) for an encoder, context-rate
-     * audio for a decoder; `frames`: units out; `ms`: how long it took. Runs on its own handler,
+     * unit that is late as zeros). Takes what the input takes: context-rate audio (Float32Array, or one per channel in
+     * an array), or latent frames (Float32Array of n * dim, frame-major). With several streamed inputs, an object
+     * of them by name, all from the same start (as many units as the shortest has; zeros for an optional one that isn't
+     * there); without any, how many seconds. Resolves to
+     * { data, channels?, frames, missed, ms, outputs }: the first output's latent frames (n * dim) or context-rate
+     * audio; `outputs`: [{ name, data, channels? }] of all; `frames`: units out; `ms`: how long it took. Runs on its own handler,
      * beside live voices (they share the inference threads). `onProgress(done, total)` per unit;
      * `signal` (AbortSignal) stops it.
      */
     async render(data, { onProgress, signal } = {}) {
       if (!alive) throw new Error('the model was destroyed');
-      const t0 = performance.now();
+      if (!outputs.length) throw new Error('the model has no streamed output to render: its values can only be read live');
+      const t0 = performance.now(), len = unitFrames ?? sampleRate / USUAL_UNIT_RATE;
+      const given = inputs.length > 1 ? inputs.map((t) => data?.[t.name]) : [data];
+      const parts = inputs.map((t, i) => {
+        const units = [], x = given[i];
+        if (!x) {
+          if (t.optional) return null;
+          throw new Error(`no data for ${t.name}`);
+        }
+        if (t.kind === 'audio') audioIn(t, len, (u) => units.push(u), (s) => s)(x, 0);
+        else {
+          const f = framesOf(t), w = t.dim;
+          for (let k = 0; (k + 1) * f * w <= x.length; k++) {
+            const u = x.subarray(k * f * w, (k + 1) * f * w);
+            units.push(f === 1 ? u : Float32Array.from(u, (_, j) => u[(j % f) * w + Math.floor(j / f)]));
+          }
+        }
+        return units;
+      });
+      const total = inputs.length ? Math.min(...parts.filter(Boolean).map((p) => p.length)) : Math.ceil((data * sampleRate) / len);
+      if (!Number.isFinite(total)) throw new Error('nothing to render');
       const v = idle.shift() ?? grow();
-      const out = [];
+      const out = outputs.map(() => []);
       let missed = 0;
-      const collect = (y, info) => (out.push(y), info.missed && missed++);
+      v.begin(outlet(len, (y, info) => (out[info.output].push(info.channels ?? [y]), info.output === 0 && info.missed && missed++)));
       v.offline = true;
-      v.begin(output.kind === 'audio' ? audioOut(collect) : collect);
-      const units = []; // [unit, start]
-      if (input.kind === 'audio') audioIn((u, start) => units.push([u, start]))(data, 0);
-      else {
-        const w = input.dim;
-        const n = Math.floor(data.length / w);
-        for (let i = 0; i < n; i++) units.push([data.subarray(i * w, (i + 1) * w), Math.round(i * unitFrames)]);
-      }
       // Results are polled: anira has no non-blocking completion signal. Its waiting pop
       // (anira_handler_pop_data_wait) blocks the calling thread, and handlers run on the page's
       // main thread, so it would freeze the page. A render on its own thread could use it instead.
@@ -431,15 +606,16 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
         if (!alive) throw new Error('the model was destroyed');
       };
       try {
-        for (let i = 0; i < units.length; i++) {
+        for (let i = 0; i < total; i++) {
           check();
           while (v.inFlight() >= RENDER_WINDOW) {
             await poll();
             check();
             v.drain();
           }
-          if (!v.push(units[i][0], units[i][1])) throw new Error(`push refused: ${v.lastError}`);
-          onProgress?.(i + 1, units.length);
+          const start = Math.round(i * len);
+          if (!(inputs.length ? v.push(parts.map((p) => p?.[i] ?? null), start) : v.tick(start))) throw new Error(`push refused: ${v.lastError}`);
+          onProgress?.(i + 1, total);
         }
         while (v.inFlight()) {
           await poll();
@@ -450,10 +626,17 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
         v.end();
         if (alive) idle.push(v);
       }
-      const len = out.reduce((a, y) => a + y.length, 0);
-      const joined = new Float32Array(len);
-      for (let i = 0, o = 0; i < out.length; o += out[i].length, i++) joined.set(out[i], o);
-      return { data: joined, frames: units.length, missed, ms: performance.now() - t0 };
+      const joined = out.map((pieces, o) => {
+        const channels = (pieces[0] ?? [null]).map((_, c) => {
+          const all = new Float32Array(pieces.reduce((a, y) => a + y[c].length, 0));
+          let at = 0;
+          for (const y of pieces) all.set(y[c], at), (at += y[c].length);
+          return all;
+        });
+        return { name: outputs[o].name, data: mixOf(channels), ...(channels.length > 1 && { channels }) };
+      });
+      const { name, ...main } = joined[0];
+      return { ...main, outputs: joined, frames: total, missed, ms: performance.now() - t0 };
     },
     /** Totals over every voice; `voices`: streaming now, `handlers`: prepared. */
     stats: () => {
@@ -468,6 +651,7 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
       for (const h of handlers) h.destroy();
       for (const v of all) v.free();
       config.destroy();
+      mark.over();
     },
   };
 }

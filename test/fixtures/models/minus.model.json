@@ -1,0 +1,1 @@
+{"models": [{"engine": "onnxruntime", "path": "minus.onnx"}], "inputs": [{"name": "a", "role": "streamed", "axes": [["batch", 1], ["channel", 1], ["time", 512]]}, {"name": "b", "role": "streamed", "axes": [["batch", 1], ["channel", 1], ["time", 512]]}], "outputs": [{"name": "difference", "role": "streamed", "axes": [["batch", 1], ["channel", 1], ["time", 512]]}]}
