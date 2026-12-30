@@ -62,9 +62,10 @@ export function once(key, fn) {
   return Promise.resolve().then(fn).catch((e) => console.warn(`db: hydrating ${key} failed`, e));
 }
 
-const synced = persist('db.synced', () => new Map()).value; // key -> signal
+// key -> [signal], one per binding: a hot reload binds the new version of a module before it unbinds the old one, with the same signal.
+const bound = persist('db.bound', () => new Map()).value;
 /** The signal that is mirrored to kv[key] on this page, if any. */
-export const syncedAs = (key) => synced.get(key);
+export const syncedAs = (key) => bound.get(key)?.at(-1);
 
 const flushers = new Set();
 const flushAll = () => flushers.forEach((f) => f());
@@ -86,7 +87,7 @@ export function sync(signal, key, { hydrate = (v) => v, write = (v) => put('kv',
   let pending = null;
   let unsub = null;
   let stopped = false;
-  synced.set(key, signal);
+  bound.set(key, [...(bound.get(key) ?? []), signal]);
   const flush = () => {
     if (!pending) return;
     clearTimeout(timer);
@@ -109,8 +110,8 @@ export function sync(signal, key, { hydrate = (v) => v, write = (v) => put('kv',
     flushers.add(flush);
   });
   return () => {
+    if (!stopped) bound.set(key, bound.get(key).toSpliced(bound.get(key).indexOf(signal), 1));
     stopped = true;
-    if (synced.get(key) === signal) synced.delete(key);
     unsub?.();
     flush();
     flushers.delete(flush);

@@ -68,6 +68,9 @@ async function main() {
     const sample = await L('net/blobs.js').put(new Uint8Array(3000000).map((_, i) => i * 7), { name: 'long.bin' });
     store.updateShape(s.id, { sample });
     L('modules/timeline/transport.js').seek(12.5);
+    vfs.createOverlay({ id: 'again' }).write('modules/timeline/transport.js', vfs.readCommitted('modules/timeline/transport.js') + '\\n// reloaded\\n');
+    const again = await vfs.promote('again', { label: 'reload the timeline', observeMs: 100 }); // the playhead is still found after that
+    if (!again.ok) throw new Error(JSON.stringify(again));
     const id = 'own';
     vfs.createOverlay({ id }).write('main.jsx', vfs.readCommitted('main.jsx') + '\\nwindow.ownCode = 1; localStorage.own = 1;\\n');
     const r = await vfs.promote(id, { label: 'own', observeMs: 100 });
