@@ -248,7 +248,8 @@ connected, undo recent actions, switch between sessions or join one from a link.
   a page that shows the session. It carries the built app (in dev, built for the export without the settings in `.env`). Visitors can
   play with it, on a copy in memory: nothing is stored or sent, there is no agent and there are no peers. It needs https, and for
   models the two headers that the `.htaccess` in it sets on Apache (`mod_headers`, `AllowOverride FileInfo`); elsewhere set them
-  yourself: `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`.
+  yourself: `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`. It opens on the part of the
+  canvas that was in view, with the playhead where it was, and a pill shows how far loading is (whatever the page fetches counts).
 - **Code changes** (`net/changes.js`, the Changes pill): what an agent commits waits in its chat as
   "Ready". You can keep asking for changes, which join it. **Approve & publish** hides its
   onboarding guide and publishes everything as one change. The agent marks a follow-up to an

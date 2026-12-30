@@ -2,7 +2,7 @@
 // VFS and error bus, then renders the live entry module (live/main.jsx, default export =
 // root component). If the root fails to load or render, a recovery panel (owned by the
 // bootstrap, so it works even when every live module is broken) offers to revert.
-import { viewURL, loadView } from './viewed.js'; // first: see there
+import { viewURL, loadView, fetched } from './viewed.js'; // first: see there
 import { h, render, Component } from 'preact';
 import liveBundle from 'virtual:live-bundle';
 import { installErrorCapture, reportError, record, errorText } from './errors.js';
@@ -29,14 +29,18 @@ const env = {
   entry: ENTRY,
 };
 
-// An exported session shown on a web server: { name, exported, assets, at, state, assetURL(id) }, else null.
+// What an exported session's page says until something is rendered (live/net/transfer.js).
+const endWait = () => document.getElementById('wait')?.remove();
+
+// An exported session shown on a web server: { name, exported, assets, at, page, fetched, sizes, state, assetURL(id) }, else null.
 let shown = null;
 if (viewURL) {
   try {
     shown = await loadView();
-    const { name, exported, assets, at } = shown.manifest;
-    env.view = { name, exported, assets, at, state: shown.state, assetURL: (id) => `${viewURL}assets/${id}` };
+    const { name, exported, assets, at, page } = shown.manifest;
+    env.view = { name, exported, assets, at, page, fetched, sizes: shown.sizes, state: shown.state, assetURL: (id) => `${viewURL}assets/${id}` };
   } catch (e) {
+    endWait();
     render(h('p', { style: 'font:14px system-ui;padding:24px' }, `This session can't be shown: ${e.message}`), document.getElementById('root'));
     throw e;
   }
@@ -93,6 +97,7 @@ function afterRecovery(result) {
 }
 
 function renderRoot() {
+  endWait();
   if (bootErrors) {
     render(h(Recovery, { title: 'The live modules failed to load', detail: formatErrors(bootErrors) }), rootEl);
     return;

@@ -4,8 +4,10 @@
 //
 //   index.html, assets/, …    the built app (src/runtime.js appFiles), its index.html pointing at session/
 //   .htaccess                 the headers models need, for Apache
-//   session/session.json      { format, name, exported, at, code: { base, files, modules }, assets }
+//   session/session.json      { format, name, exported, at, page, app, code: { base, files, modules }, assets }
 //     at                      the part of the canvas in view, with the size it was seen at
+//     page                    what the page that shows it starts with in its own storage (lib/db.js kv): the playhead
+//     app                     path -> size of the app's files, to show how far loading is
 //     code.base               path -> source: the whole base it ran on, so that a copy can run without this instance
 //     code.files              path -> { source, base }: the session's own code (its vfs layer), with what each was made from
 //     code.modules            the records of the modules added to it
@@ -19,13 +21,14 @@
 // An import runs someone's code in this page, so the interface shows what is in it first. The merge onto this instance's base is
 // the usual one of session layers. Peers get code only as published changes, so the session starts with one that has it all.
 import { Automerge } from '@automerge/automerge-repo';
-import { vfs, appFiles } from '@live/runtime';
+import { vfs, appFiles, persist } from '@live/runtime';
 import * as blobs from './blobs.js';
 import * as session from './session.js';
 import { flush } from './shared.js';
 import { blobIds } from './prefetch.js';
 import { seedChange } from './changes.js';
 import { readZip, writeZip } from '../lib/zip.js';
+import { syncedAs } from '../lib/db.js';
 import { chat } from '../chat/store.js';
 import { viewAt } from '../app/canvas/view.js';
 
@@ -67,6 +70,15 @@ const HTACCESS = `# For the exported session in this folder. Needs AllowOverride
 </IfModule>
 `;
 
+// Where the timeline (modules/timeline/transport.js) is, if the session has one: time zero means nothing in particular. The key is
+// named here, and not registered by the module, so that sessions with any version of it, or a copy of their own, have it too.
+function pageAt() {
+  const cue = syncedAs('timeline.cue');
+  if (!cue) return {};
+  const t = persist('timeline.time', cue.peek()).peek(); // while playing, what is heard; else the cue
+  return Number.isFinite(t) ? { 'timeline.cue': t } : {};
+}
+
 const escapeHTML = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 /** The app's index.html, showing the session next to it. Browsers run it only from https (or this machine): it says so elsewhere. */
 function viewerPage(html, name) {
@@ -80,8 +92,10 @@ function viewerPage(html, name) {
       });
     </script>
   </head>`;
-  const out = html.replace(/<title>[^<]*<\/title>/, () => `<title>${escapeHTML(name)}</title>`).replace('</head>', () => head);
-  if (!out.includes('redaw-session')) throw new Error("the app's index.html is not as expected");
+  // Until the app's own code is there; then LoadingPill.jsx says what is still loading.
+  const wait = `<div id="root"><p id="wait" role="status" style="font:14px/1.5 system-ui;padding:24px;margin:0">Loading “${escapeHTML(name)}”…</p></div>`;
+  const out = html.replace('<div id="root"></div>', () => wait).replace(/<title>[^<]*<\/title>/, () => `<title>${escapeHTML(name)}</title>`).replace('</head>', () => head);
+  if (!out.includes('redaw-session') || !out.includes(wait)) throw new Error("the app's index.html is not as expected");
   return out;
 }
 
@@ -153,9 +167,11 @@ export async function exportSession() {
   // No seed: whoever opens it must not add what their own page has.
   const base = doc.meta?.base;
   const fresh = Automerge.from({ meta: { name, created: Date.now(), seed: false, ...(base != null && { base }) }, state });
-  const manifest = { format: FORMAT, name, exported: Date.now(), at: viewAt(), code, assets };
+  const at = { at: viewAt(), page: pageAt() }; // before the app is built, which takes a while
   let noPage = null;
   const page = await viewerFiles(name).catch((e) => ((noPage = String(e?.message || e)), []));
+  const app = Object.fromEntries(page.filter((f) => f.data instanceof Blob).map((f) => [f.name, f.data.size]));
+  const manifest = { format: FORMAT, name, exported: Date.now(), ...at, app, code, assets };
   const blob = await writeZip([
     ...page,
     { name: 'session/session.json', data: JSON.stringify(manifest, null, 1), compress: true },

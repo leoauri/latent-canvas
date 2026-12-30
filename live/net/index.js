@@ -23,3 +23,4 @@ export * as changes from './changes.js';
 export * as presence from './presence.js';
 export * as diag from './diag.js';
 import './undoKeys.js';
+import './LoadingPill.jsx';

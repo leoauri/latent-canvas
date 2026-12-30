@@ -31,8 +31,8 @@ const done = (tx) =>
     tx.onerror = tx.onabort = () => reject(tx.error);
   });
 
-// On a page that shows an exported session, in memory.
-const memory = env.view && persist('db.memory', () => Object.fromEntries(STORES.map((s) => [s, new Map()]))).value;
+// On a page that shows an exported session, in memory; it starts with what the export took along (net/transfer.js `page`).
+const memory = env.view && persist('db.memory', () => Object.fromEntries(STORES.map((s) => [s, new Map(s === 'kv' ? Object.entries(env.view.page ?? {}) : [])]))).value;
 
 export async function get(store, key) {
   if (memory) return memory[store].get(key);
@@ -62,6 +62,10 @@ export function once(key, fn) {
   return Promise.resolve().then(fn).catch((e) => console.warn(`db: hydrating ${key} failed`, e));
 }
 
+const synced = persist('db.synced', () => new Map()).value; // key -> signal
+/** The signal that is mirrored to kv[key] on this page, if any. */
+export const syncedAs = (key) => synced.get(key);
+
 const flushers = new Set();
 const flushAll = () => flushers.forEach((f) => f());
 const onHidden = () => document.visibilityState === 'hidden' && flushAll();
@@ -82,6 +86,7 @@ export function sync(signal, key, { hydrate = (v) => v, write = (v) => put('kv',
   let pending = null;
   let unsub = null;
   let stopped = false;
+  synced.set(key, signal);
   const flush = () => {
     if (!pending) return;
     clearTimeout(timer);
@@ -105,6 +110,7 @@ export function sync(signal, key, { hydrate = (v) => v, write = (v) => put('kv',
   });
   return () => {
     stopped = true;
+    if (synced.get(key) === signal) synced.delete(key);
     unsub?.();
     flush();
     flushers.delete(flush);

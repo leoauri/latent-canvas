@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // An exported session unpacked into a folder of a plain web server: the page shows it, with its code, assets and models, and keeps
-// or sends nothing. The server has the two headers of the export's .htaccess and nothing else to offer.
+// or sends nothing, and shows what is loading. The server has the two headers of the export's .htaccess and nothing else to offer.
 //
 //   npm test, or on its own: node test/viewer.mjs        (its own rig on port 5377; the server on a free one)
 //   node test/viewer.mjs <folder>                        also leaves the unpacked export there (a new folder), e.g. for a real Apache
@@ -46,7 +46,14 @@ const server = http.createServer((req, res) => {
   const type = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' }[path.extname(file)];
   if (!file.startsWith(tmp) || !fs.existsSync(file)) return res.writeHead(404).end();
   res.writeHead(200, { ...(type && { 'content-type': type }), 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' });
-  fs.createReadStream(file).pipe(res);
+  const data = fs.readFileSync(file);
+  if (!/sha256-/.test(p) || data.length < 1e6) return res.end(data);
+  // Large assets come slowly, to see the progress.
+  let at = 0;
+  const timer = setInterval(() => {
+    res.write(data.subarray(at, (at += 3e5)));
+    if (at >= data.length) clearInterval(timer), res.end();
+  }, 200);
 });
 
 async function main() {
@@ -58,6 +65,9 @@ async function main() {
     const files = new Map(Object.entries(${JSON.stringify(model)}).map(([n, b]) => [n, new File([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], n)]));
     const s = store.addShape({ x: 5000, y: 7000, label: 'shown' });
     store.updateShape(s.id, { model: await L('lib/models.js').storeModel(files, 'gain') });
+    const sample = await L('net/blobs.js').put(new Uint8Array(3000000).map((_, i) => i * 7), { name: 'long.bin' });
+    store.updateShape(s.id, { sample });
+    L('modules/timeline/transport.js').seek(12.5);
     const id = 'own';
     vfs.createOverlay({ id }).write('main.jsx', vfs.readCommitted('main.jsx') + '\\nwindow.ownCode = 1; localStorage.own = 1;\\n');
     const r = await vfs.promote(id, { label: 'own', observeMs: 100 });
@@ -86,9 +96,9 @@ async function main() {
   const seen = await run('V', `
     const store = await until(() => L('modules/shapes/store.js')?.shapes.value.length && L('modules/shapes/store.js'));
     const s = store.shapes.value[0], v = L('app/canvas/view.js').view.value;
-    return { label: s.label, own: window.ownCode, pills: [...document.querySelectorAll('.net-pill')].filter((p) => p.offsetParent !== null || p.getClientRects().length).map((p) => p.textContent), title: document.title,
+    return { label: s.label, own: window.ownCode, pills: [...document.querySelectorAll('.net-pill')].filter((p) => p.offsetParent !== null || p.getClientRects().length).map((p) => p.textContent), title: document.title, waiting: /Loading “/.test(document.getElementById('root').textContent),
       hud: document.querySelector('.canvas-hud').textContent, windows: L('ui/windows.js').windows.value.length, inView: s.x > v.x && s.y > v.y && s.x < v.x + innerWidth / v.zoom && s.y < v.y + innerHeight / v.zoom, hash: location.hash };`);
-  if (seen.label !== 'shown' || seen.own !== 1 || seen.title !== 'A <b>piece</b>' || !seen.inView || seen.windows || seen.hash || /agent/.test(seen.hud)) fail('the page shows the session', seen);
+  if (seen.label !== 'shown' || seen.own !== 1 || seen.title !== 'A <b>piece</b>' || !seen.inView || seen.windows || seen.hash || seen.waiting || /agent/.test(seen.hud)) fail('the page shows the session', seen);
   if (seen.pills.some((p) => /Summon|Changes|Modules|Assets/.test(p)) || !seen.pills.some((p) => /View only/.test(p)) || !seen.pills.some((p) => /Engine/.test(p))) fail('only the pills a visitor needs', seen.pills);
   if (requests.some((p) => /sha256-/.test(p))) step('note: assets were loaded ahead of use');
   step('the page shows the session, from a subfolder');
@@ -103,6 +113,17 @@ async function main() {
     return { isolated: crossOriginIsolated, names: [...files.values()].map((f) => f.name), same: data.length === a.length && data.every((x, i) => Math.abs(x - a[i]) < 1e-5), put: (await blobs.get(own)).size };`);
   if (!played.isolated || !played.same || played.names.length !== 3 || played.put !== 3) fail('its model runs, and files can be added', played);
   step('its model runs');
+
+  const loading = await run('V', `
+    const pill = () => document.querySelector('.net-pill-loading')?.textContent ?? null, seen = [];
+    const done = L('net/blobs.js').get(L('modules/shapes/store.js').shapes.value[0].sample).then((f) => f.arrayBuffer());
+    let bytes = null; done.then((b) => (bytes = new Uint8Array(b)));
+    await until(() => { const t = pill(); if (t && seen.at(-1) !== t) seen.push(t); return bytes; });
+    await until(() => !pill());
+    return { seen, ok: bytes.length === 3000000 && bytes[1000] === (7000 & 255), cue: L('modules/timeline/transport.js').cue.value, time: L('modules/timeline/transport.js').time.value };`);
+  if (!loading.ok || loading.seen.length < 3 || !loading.seen.every((t) => /^Loading [\d.]+ of [\d.]+ MB$/.test(t))) fail('loading shows its progress, and goes away', loading);
+  if (loading.cue !== 12.5 || loading.time !== 12.5) fail('the playhead is where it was', loading);
+  step(`the playhead is where it was; loading shows: ${loading.seen.slice(0, 3).join(', ')}, …`);
 
   await rig('V', 'press', 'Shift+Space');
   const edited = await run('V', `
