@@ -179,3 +179,6 @@
 .net-danger[open] { border: 1px solid var(--error); border-radius: 6px; padding: 6px 8px; }
 .net-danger .net-hint { margin: 6px 0; }
 .net-danger-btn { color: var(--error); border-color: var(--error); }
+.net-transfer-code { max-height: 260px; overflow: auto; font-size: 12px; }
+.net-transfer-code summary { cursor: pointer; overflow-wrap: anywhere; }
+.net-transfer-code pre { margin: 4px 0; max-height: 200px; overflow: auto; font-size: 11px; }

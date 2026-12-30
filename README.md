@@ -198,7 +198,7 @@ written for that base. New sessions are stamped with the generation of the base 
 
 - Preact with JSX, using the automatic runtime. Use `@preact/signals` for shared state.
 - Import live modules by relative path, and bundled packages by name. To add a package, `npm i` it and add it to `src/vendor.js`.
-- Re-evaluation resets component state. Keep state that should survive in `persist(key, init)` from `@live/runtime`.
+- Re-evaluation resets component state. `persist(key, init)` from `@live/runtime` keeps state across code swaps, not page reloads, and only on this page: what belongs to the piece goes through `shared` (below).
 - Export `dispose()` to clean up timers and listeners when a module is replaced.
 - Importing a `.css` file injects it, and the style is swapped with the module.
 - Stacking order uses the z-index tiers in `live/main.css` (`--z-canvas`, `--z-hud`, `--z-panel`, `--z-window`, …).
@@ -239,6 +239,10 @@ connected, undo recent actions, switch between sessions or join one from a link.
   A module that starts sharing a new key just writes it; peers without that code ignore it.
   Entities that fail the owning module's `valid` check (a buggy or newer peer's values) are skipped
   on read, not rendered, so they can't crash your page.
+- **Export and import** (`net/transfer.js`, in the Session window): a zip with the shared state, the session's code and the
+  base it ran on, and the assets they name. Without history, chats, or what modules keep only on a page. An import is a
+  new, independent session; its code is shown first, is merged onto this instance's base, and is published in the new session
+  as one change, so that peers can get it.
 - **Code changes** (`net/changes.js`, the Changes pill): what an agent commits waits in its chat as
   "Ready". You can keep asking for changes, which join it. **Approve & publish** hides its
   onboarding guide and publishes everything as one change. The agent marks a follow-up to an

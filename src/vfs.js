@@ -379,6 +379,30 @@ export class VFS {
     };
   }
 
+  /**
+   * The open session's code to take elsewhere (net/transfer.js): { base: { path: source }, files: { path: { source, base } },
+   * modules: [record] }. Without its history.
+   */
+  exportLayer() {
+    return {
+      base: Object.fromEntries([...this.base].map(([path, f]) => [path, f.source])),
+      files: Object.fromEntries([...this.layer].map(([path, e]) => [path, { source: e.source, base: e.base }])),
+      modules: [...this.modules.values()].map((m) => ({ ...m })),
+    };
+  }
+
+  /** Store a layer for a session that has none yet; useLayer(id) then merges it onto the base and runs it. */
+  async putLayer(id, { files, modules = [] }) {
+    if (!id || id === this.layerId || (await get(id, layerStore))) throw new Error('putLayer: only for a new session');
+    const rec = {
+      files: new Map(Object.entries(files).map(([path, e]) => [normalizePath(path), { source: e.source, base: e.base }])),
+      modules: new Map(modules.map((m) => [m.id, m])),
+      history: [],
+      at: Date.now(),
+    };
+    await set(id, rec, layerStore);
+  }
+
   /** When a stored session layer was last saved (ms), or null. */
   async layerSavedAtOf(id) {
     if (id === this.layerId) return this.layerSavedAt ?? null;

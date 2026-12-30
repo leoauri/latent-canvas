@@ -291,6 +291,26 @@ export function publish({ name, intent, from, patch, deps = [], follows, superse
   return change;
 }
 
+/**
+ * Puts a first change into a document that isn't open yet, as published and applied here (an import's code, transfer.js).
+ * files: [{ path, before, after }] (null: absent). Returns the change.
+ */
+export async function seedChange(h, { name, intent, files }) {
+  const change = {
+    id: newId(),
+    name,
+    intent,
+    author: myName.value,
+    at: Date.now(),
+    after: [],
+    files: files.map((f) => ({ path: f.path, source: f.after, baseHash: hash(f.before), afterHash: hash(f.after) })),
+    deps: [],
+  };
+  write(h, change);
+  await db.put('kv', appliedKey(h.url), [change.id]);
+  return change;
+}
+
 function write(h, change) {
   h.change((d) => {
     d.code ??= {};

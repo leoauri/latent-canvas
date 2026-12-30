@@ -1,4 +1,5 @@
-// Page-state persistence in IndexedDB. Stores: kv (structured-clone values by key),
+// Page-state persistence in IndexedDB: this browser only, never part of the session (peers and exports don't
+// get it; for that, net/shared.js). Stores: kv (structured-clone values by key),
 // blobs (large typed arrays), chats (full transcripts by id).
 import { persist } from '@live/runtime';
 

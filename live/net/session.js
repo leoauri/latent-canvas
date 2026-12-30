@@ -57,11 +57,22 @@ export function update(doc, patch) {
   if (sessions.peek().some((s) => s.doc === doc)) sessions.value = sessions.peek().map((s) => (s.doc === doc ? { ...s, ...patch } : s));
 }
 
-/** Creates a session (a new document and room) and opens it. `seed` marks the doc to adopt local state. */
-export async function create({ name = 'Untitled session', signal: signalURL = room.defaultSignalURL(), seed = false } = {}) {
+/**
+ * Creates a session (a new document and room) and opens it. `seed` marks the doc to adopt local state.
+ * `data`: a saved document to start from instead (transfer.js). `prepare(handle)` runs before it opens.
+ */
+export async function create({ name = 'Untitled session', signal: signalURL = room.defaultSignalURL(), seed = false, data, prepare } = {}) {
   // Containers exist from the start: maps two peers create concurrently don't merge (one wins, the
   // other's contents are lost), so nobody may have to create them later.
-  const h = repo.create({ meta: { name, created: Date.now(), seed, base: BASE }, state: {}, code: { changes: {}, incorporated: {} } });
+  const h = data ? repo.import(data) : repo.create({ meta: { name, created: Date.now(), seed, base: BASE }, state: {}, code: { changes: {}, incorporated: {} } });
+  if (data)
+    h.change((d) => {
+      d.meta ??= {};
+      Object.assign(d.meta, { name, created: Date.now(), seed });
+      d.state ??= {};
+      d.code = { changes: {}, incorporated: {} };
+    });
+  await prepare?.(h);
   const s = { doc: h.url, room: newRoomSecret(), signal: signalURL, name, created: Date.now(), lastOpened: Date.now() };
   if (alwaysOn.peek()?.auto) s.alwaysOn = 'pending';
   upsert(s);

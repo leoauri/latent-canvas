@@ -13,6 +13,7 @@ import * as bundles from './bundles.js';
 import { isLoopback, validSignalURL, makeLink } from './link.js';
 import { chat } from '../chat/store.js';
 import { AlwaysOn } from './AlwaysOn.jsx';
+import { Transfer } from './Transfer.jsx';
 import './net.css';
 
 /**
@@ -189,6 +190,8 @@ function SessionBody() {
         </div>
         {joinError && <p class="net-error">{joinError}</p>}
       </section>
+
+      <Transfer />
 
       <AlwaysOn />
 
