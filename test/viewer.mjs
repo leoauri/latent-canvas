@@ -118,6 +118,15 @@ async function main() {
     const own = await blobs.put(new Uint8Array([1, 2, 3]), { name: 'mine' });
     return { isolated: crossOriginIsolated, names: [...files.values()].map((f) => f.name), same: data.length === a.length && data.every((x, i) => Math.abs(x - a[i]) < 1e-5), put: (await blobs.get(own)).size };`);
   if (!played.isolated || !played.same || played.names.length !== 3 || played.put !== 3) fail('its model runs, and files can be added', played);
+  const early = await run('V', `
+    const M = L('lib/models.js'), { fetched } = __redaw.runtime.env.view, ort = () => Object.entries(fetched.value).find(([u]) => /ort-wasm/.test(u))?.[1];
+    const before = !!ort();
+    M.openModel('t', L('modules/shapes/store.js').shapes.value[0].model);
+    await until(() => ort()?.done);
+    const rt = await until(() => M.runtimes.value.t.status !== 'loading' && M.runtimes.value.t, 30000);
+    M.closeModel('t');
+    return { before, bytes: ort().got, status: rt.status, error: rt.error };`);
+  if (early.before || early.bytes < 1e7 || early.status !== 'ready') fail("the threads' runtime is loaded where it counts, once there is a model", early);
   step('its model runs');
 
   const loading = await run('V', `

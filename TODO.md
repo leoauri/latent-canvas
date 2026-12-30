@@ -34,4 +34,4 @@
 - [x] 👑 Also, if clips line up exactly and are exactly continguous, the vector stream should continue without "stop" being sent to a model. Does the clips module carry the sense of sending "end of vector stream" in such a way that this can be integrated?
 - [x] 🌊 Add clip stretching (see Brave imp) to clips module, but have a right-click menu where you have to enable "clip stretching" to turn it on for a clip
 - [x] 👑 If I'm hovering somewhere and zoom such that the cursor type should change, it doesn't change until I move the cursor. Can cursor type also update when pinch zooming?
-- [ ] “Export” function which creates a static read-only web page which could be imported again. How to handle custom code in terms of what to disable?
+- [x] “Export” function which creates a static read-only web page which could be imported again. How to handle custom code in terms of what to disable?

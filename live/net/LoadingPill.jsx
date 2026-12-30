@@ -1,7 +1,8 @@
 // On a page that shows an exported session (env.view): what is still loading: assets, the app's own large files, and
 // whatever else the page fetches (src/viewed.js counts). A pill of its own rather than a part of ViewPill,
 // so that sessions with their own main.jsx have it too.
-import { env } from '@live/runtime';
+import { effect } from '@preact/signals';
+import { env, persist } from '@live/runtime';
 import { addPill } from '../ui/pills.jsx';
 import { runtimes } from '../lib/models.js';
 import './net.css';
@@ -31,4 +32,15 @@ function LoadingPill() {
   );
 }
 
-export const dispose = env.view ? addPill('view.loading', { Pill: LoadingPill, order: -100 }) : () => {};
+// The threads that run models load ONNX Runtime's wasm themselves, where it can't be counted, after everything else. So the page
+// gets it into the browser's cache for them, along with the first model.
+const early = persist('view.runtimeFetched', false);
+function fetchRuntime() {
+  if (early.peek() || !Object.keys(runtimes.value).length) return;
+  early.value = true;
+  for (const url of env.view.sizes.keys())
+    if (/\/ort-wasm[^/]*\.wasm$/.test(url)) fetch(url).then((r) => r.body.pipeTo(new WritableStream())).catch(() => {}); // then they load it as before
+}
+
+const offs = env.view ? [addPill('view.loading', { Pill: LoadingPill, order: -100 }), effect(fetchRuntime)] : [];
+export const dispose = () => offs.forEach((off) => off());
