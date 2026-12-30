@@ -2,7 +2,7 @@
 
 The canvas's x axis becomes time, 100 world units per second. Click or drag on empty canvas to place the
 playhead, Space plays from there and stops; on touch, tap and use the Play pill. *Follow* (F) pages the view along.
-Playback is each page's own.
+Playback is each page's own. It needs the engine: with it off, Space only lights up the *Engine* pill.
 
 **Recording is prepared, but connected to nothing**: the *Arm* pill and its key, R, only appear once something is registered to be
 recorded. What that is, and into what it goes, is wired up in the session, for example into clips:

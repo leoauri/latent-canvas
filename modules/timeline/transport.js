@@ -14,7 +14,7 @@ import { persist } from '@live/runtime';
 import * as db from '../../lib/db.js';
 import { audioContext } from '../../lib/audio.js';
 import { outputDelay } from '../../lib/audioIO.js';
-import { engineOn } from '../../lib/engine.js';
+import { engineOn, missEngine } from '../../lib/engine.js';
 import { registry } from '../../lib/registry.js';
 
 /** Where playback starts, seconds. */
@@ -71,9 +71,10 @@ function startAt(t) {
   ctx.resume(); // not awaited: until a user gesture allows it, the audio clock (and playback) stands still
   run.value = { ctx, at: ctx.currentTime, t0: t };
 }
-/** Plays from the cue. Does nothing while the engine is off. */
+/** Plays from the cue. While the engine is off, it only lights up the engine's pill. */
 export function play() {
   if (engineOn.peek()) startAt(cue.peek());
+  else missEngine();
 }
 /** Stops, and returns to the cue. */
 export const stop = () => void (run.value = null);

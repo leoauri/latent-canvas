@@ -13,6 +13,11 @@ if (forcedOff) engineOn.value = false;
 
 const unbind = db.sync(engineOn, 'engine.on', { hydrate: (v) => !forcedOff && v !== false });
 
+/** Counts up when something was asked for that needs the engine while it is off: its pill lights up (app/EnginePill.jsx). */
+export const engineMissed = persist('engine.missed', 0);
+/** Call it instead of doing nothing silently. It doesn't start the engine: it may be off on purpose. */
+export const missEngine = () => void (engineOn.peek() || (engineMissed.value = engineMissed.peek() + 1));
+
 export const toggleEngine = () => void (engineOn.value = !engineOn.peek());
 
 export function dispose() {

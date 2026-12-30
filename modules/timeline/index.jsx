@@ -109,7 +109,7 @@ The canvas's x axis is time: modules/timeline/axis.js has timeToX(seconds) and x
 - To make something play along the timeline, start it from \`run\` and take times from position() and frameAt(t), as the comment at the top of transport.js shows. Don't keep a clock of your own.
 - Recording: the Arm pill and the R key are hidden and off until something is registered to be recorded, with addRecorder(id, (r) => …) in modules/timeline/transport.js. It is called when run r is armed and playing, and returns what ends the take, e.g. with record() of the clips module: addRecorder('mine', (r) => record(r, { read, dim, rate, y })). It returns what takes it out again (for dispose). It runs as an effect, so it can return nothing while there is nothing to record. What is recorded, and into what, is up to the session. Don't make an arm button or R key of your own; armed (signal) says whether it is on.
 - The canvas item 'timeline' has locate('playhead') and locate('cue'): the world rectangle of that line in the part in view, for pointing at it.
-- play() needs the engine on, and the browser holds the audio clock still until the user has clicked or pressed a key on the page.`;
+- play() needs the engine on (off, it only lights up the Engine pill), and the browser holds the audio clock still until the user has clicked or pressed a key on the page.`;
 
 /** The playhead or the cue as a thin rectangle, as high as the view. */
 function locate(what) {

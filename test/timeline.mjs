@@ -90,6 +90,22 @@ async function main() {
     await until(() => V.view.value.x === -50);
     return { still, left, off, refused };`);
   if (!followed.still || !followed.left || followed.off || !followed.refused) fail('following, and the engine going off', followed);
+  await run('A', `L('lib/engine.js').engineOn.value = false; await sleep(100);`);
+  await rig('A', 'press', 'Space');
+  const lit = await run('A', `
+    const pill = [...document.querySelectorAll('.net-pill')].find((p) => p.textContent === 'Engine off');
+    const flashes = () => pill.getAnimations().filter((a) => !(a instanceof CSSTransition)).length;
+    await until(() => flashes() === 1);
+    await until(() => flashes() === 0);
+    const still = !T.playing.value && !L('lib/engine.js').engineOn.value;
+    L('lib/engine.js').engineOn.value = true;
+    await sleep(100);
+    T.play();
+    await sleep(100);
+    const quiet = flashes() === 0 && T.playing.value;
+    T.stop();
+    return { still, quiet };`);
+  if (!lit.still || !lit.quiet) fail('Space with the engine off lights up its pill, and leaves it off', lit);
   step('click, Space, follow, engine off');
 
   const pills = await run('A', `
