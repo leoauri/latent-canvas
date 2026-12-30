@@ -453,15 +453,15 @@ function GuideBlock({ guide, source, live, hint, onShow }) {
 }
 
 /**
- * Your chats' groups that wait for approval. The chat modules are looked up at render time, so
+ * Your chats' groups that wait for approval in the open session, and those of which it isn't known where they belong. The chat modules are looked up at render time, so
  * this window doesn't depend on the chat being loaded (or on its current version).
  */
 function ReadySection() {
   vfsVersion.value;
   const store = loader.get('chat/store.js');
   const tools = loader.get('chat/tools.js');
-  if (!store?.pendingSessions || !tools?.approve) return null;
-  const list = store.pendingSessions().filter((s) => tools.pendingBundle?.(s));
+  if (!store?.pendingSessions || !tools?.pendingWhere) return null;
+  const list = store.pendingSessions().filter((s) => ['here', 'unknown'].includes(tools.pendingWhere(s)));
   if (!list.length) return null;
   return (
     <section>
@@ -479,6 +479,7 @@ function ReadyItem({ s, store, tools }) {
   const a = s.approval.value ?? {};
   const [msg, setMsg] = useState(null);
   const n = a.patch?.length ?? 0;
+  const known = tools.pendingWhere(s) === 'here';
   const approve = () => {
     try {
       const r = tools.approve(s);
@@ -497,12 +498,18 @@ function ReadyItem({ s, store, tools }) {
         from the chat “{store.sessionTitle(s)}” · {[a.module && `module ${a.module}`, (n > 0 || !a.module) && `${n} file${n === 1 ? '' : 's'}`].filter(Boolean).join(' and edits to ')}
       </div>
       {a.intent && <p class="net-intent">{a.intent}</p>}
-      <GuideBlock guide={a.guide} source={`chat:${s.id}`} live onShow={() => tools.showApprovalGuide(s)} />
+      {!known && <p class="net-muted">From an unknown session: it was proposed before that was recorded, so it can’t be published.</p>}
+      <GuideBlock guide={a.guide} source={`chat:${s.id}`} live={known} onShow={() => tools.showApprovalGuide(s)} />
       <div class="net-row net-actions">
         <button class="net-small" onClick={() => store.openSession(s.id)} title="Open the chat to ask for more changes">
           Open chat
         </button>
-        <button class="net-small net-approve" disabled={s.running.value} onClick={approve} title="Publish it to the session as one change">
+        {!known && (
+          <button class="net-small" disabled={s.running.value} onClick={() => tools.discardBundle(s)} title="Drop this proposal; the code stays as it is">
+            Discard
+          </button>
+        )}
+        <button class="net-small net-approve" disabled={s.running.value || !known} onClick={approve} title="Publish it to the session as one change">
           Approve & publish
         </button>
       </div>

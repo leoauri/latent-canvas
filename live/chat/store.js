@@ -46,7 +46,7 @@ db.once('chats', async () => {
 /**
  * id -> { id, scope, messages, draft, running, error, controller (signals), hydrated,
  *         overlayId (explicit working overlay, or null = 'chat:<id>'), title, published (signal: vfs history ids already published),
- *         approval (signal: { label, intent, follows, guide } of the change waiting for the user's approval, or null) }.
+ *         approval (signal: { label, session, intent, follows, guide } of the change waiting for the user's approval, or null) }.
  * Not reactive itself.
  */
 const sessions = persist('chat.sessions', () => new Map()).value;

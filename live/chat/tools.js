@@ -12,6 +12,7 @@ import * as history from '../net/history.js';
 import * as shared from '../net/shared.js';
 import * as changes from '../net/changes.js';
 import * as bundles from '../net/bundles.js';
+import { currentDoc } from '../net/session.js';
 import * as modules from '../net/modules.js';
 import { moduleLibrary, addModule, removeModule, replaceInCode } from './moduleTools.js';
 
@@ -668,10 +669,20 @@ const clip = (s, n = 20000) => (s.length > n ? s.slice(0, n) + `… (${s.length 
 
 // ---- approval ------------------------------------------------------------------------------
 
-/** The bundle this chat proposed, waiting for the user's approval ({ label, intent?, follows?, patch, module?, guide? }), or null. */
+/** The bundle this chat proposed, waiting for the user's approval ({ label, session: { doc, name }, intent?, follows?, patch, module?, guide? }), or null. */
 export function pendingBundle(session) {
   const a = session.approval?.value;
   return a?.patch ? a : null;
+}
+
+/**
+ * Where the proposed bundle belongs: 'here' (the open session, the only one it can be published to), 'elsewhere', or 'unknown'
+ * (proposed before that was recorded); null without one. Chats outlive sessions, and each session has its own code.
+ */
+export function pendingWhere(session) {
+  const a = pendingBundle(session);
+  if (!a) return null;
+  return !a.session?.doc ? 'unknown' : a.session.doc === currentDoc.value ? 'here' : 'elsewhere';
 }
 
 /** Checks a proposed bundle against our committed code and stages it for the user's approval. */
@@ -708,9 +719,10 @@ function proposeBundle(id, input, session) {
       });
   }
   if (problems.length) return fail(id, `Bundle not proposed:\n${problems.join('\n')}`);
-  const prev = pendingBundle(session);
+  const prev = pendingWhere(session) === 'here' ? pendingBundle(session) : null;
   session.approval.value = {
     label: input.name.trim(),
+    session: whereNow(), // whose code it was checked against
     intent: input.intent,
     ...(input.follows ? { follows: input.follows } : {}),
     patch,
@@ -736,7 +748,7 @@ async function onboardingGuide(id, input, session) {
   const bad = report.filter((r) => !r.ok || r.notes?.length);
   const text = report.map((r) => `step ${r.step}: ${r.ok ? `found ${r.element}${r.via === 'fallback' ? ' (fallback)' : ''}` : `NOT FOUND: ${r.note}`}${r.notes?.length ? ` [${r.notes.join('; ')}]` : ''}`).join('\n');
   if (report.some((r) => !r.ok)) return fail(id, `Guide not attached; fix these steps and call again:\n${text}`);
-  if (!pendingBundle(session)) {
+  if (pendingWhere(session) !== 'here') {
     showGuide(g, { source: `chat:${session.id}` });
     return ok(id, `No bundle waits for approval, so the guide is shown now, on this page only${bad.length ? ' (with notes)' : ''}.\n${text}`);
   }
@@ -748,7 +760,7 @@ async function onboardingGuide(id, input, session) {
 /** Shows a chat's pending guide (if any): returns the per-step report, or null. */
 export function showApprovalGuide(session) {
   const g = session.approval.peek()?.guide;
-  if (!g) return null;
+  if (!g || pendingWhere(session) !== 'here') return null;
   return showGuide(g, { source: `chat:${session.id}` });
 }
 
@@ -764,6 +776,9 @@ export function approve(session) {
     saveSession(session);
     return { ok: false, message: 'Nothing to publish: this chat proposed no bundle.' };
   }
+  const where = pendingWhere(session);
+  if (where === 'unknown') return { ok: false, message: 'It is not known which session this was made in, so it can’t be published. Discard it, or ask the chat to propose it again.' };
+  if (where === 'elsewhere') return { ok: false, message: `This belongs to the session “${a.session.name}”: open that one to publish it.` };
   if (!changes.canPublish()) return { ok: false, message: 'No multiplayer session is open to publish to.' };
   const follows = a.follows && changes.published.value.some((c) => c.id === a.follows) ? a.follows : undefined;
   let c;
@@ -780,6 +795,16 @@ export function approve(session) {
   // So the agent knows the id for follows when the user asks for more.
   pushMessage(session, { role: 'user', content: [{ type: 'text', note: true, text: `[The user approved; published as change ${c.id} "${c.name}"${c.follows ? `, following ${c.follows}` : ''}.]` }] });
   return { ok: true, message: `Published “${c.name}”.`, change: c };
+}
+
+/** The user drops the bundle a chat proposed. The code stays as it is. */
+export function discardBundle(session) {
+  const a = pendingBundle(session);
+  if (!a) return;
+  dismissGuide(`chat:${session.id}`);
+  session.approval.value = null;
+  pushMessage(session, { role: 'user', content: [{ type: 'text', note: true, text: `[The user discarded the proposed bundle "${a.label}"; it was not published.]` }] });
+  saveSession(session);
 }
 
 /** Whether the guide on screen is this chat's. */

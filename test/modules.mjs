@@ -50,6 +50,38 @@ const noErrors = async (tab) => {
   if (errors.length) fail(`errors in ${tab}`, errors);
 };
 
+/** A proposed bundle can only be published to the session it was made in. */
+async function proposalsStay() {
+  await open('P');
+  const r = await run('P', `
+    const S = L('net/session.js'), store = L('chat/store.js'), tools = L('chat/tools.js'), C = L('net/changes.js');
+    const ready = async (doc) => { await until(() => S.currentDoc.value === doc && S.status.value === 'ready' && vfs.layerId === doc); };
+    const shown = async () => { await new Promise((r) => setTimeout(r, 200)); return [...document.querySelectorAll('.net-ready')].map((e) => ({ name: e.querySelector('strong').textContent, off: e.querySelector('.net-approve').disabled, buttons: e.querySelectorAll('button').length })); };
+    L('ui/windows.js').openWindow('changes', {}, { rect: { x: 0, y: 0, w: 420, h: 620 } });
+    const home = S.currentDoc.value; await ready(home);
+    const patch = [{ path: 'own/x.js', create: 'export const x = 1;\\n' }];
+    vfs.createOverlay({ id: 'x' }).write('own/x.js', patch[0].create); await vfs.promote('x', { label: 'x', observeMs: 50 });
+    const s = store.getSession(store.newSession(null, { title: 'proposer' })); store.pushMessage(s, { role: 'user', content: 'x' });
+    const proposed = await tool('propose_bundle', { name: 'mine', intent: 'x', patch }, s);
+    const atHome = await shown();
+    await S.create({ name: 'other' }); const other = S.currentDoc.value; await ready(other);
+    const away = await shown(), refused = tools.approve(s), leaked = C.published.value.length;
+    const old = store.getSession(store.newSession(null, { title: 'old' })); store.pushMessage(old, { role: 'user', content: 'x' });
+    old.approval.value = { label: 'old', intent: 'x', patch };
+    const unknown = await shown(), refusedOld = tools.approve(old), leakedOld = C.published.value.length;
+    [...document.querySelectorAll('.net-ready button')].find((b) => b.textContent === 'Discard').click();
+    const discarded = await shown();
+    await S.open(home); await ready(home);
+    const back = await shown(), ok = tools.approve(s);
+    return { proposed, differs: other !== home, atHome, away, refused, leaked, unknown, refusedOld, leakedOld, discarded, oldGone: !old.approval.value, back, ok: ok.ok, message: ok.message, published: C.published.value.map((c) => c.name) };`);
+  const one = (l, name, off) => l.length === 1 && l[0].name === name && l[0].off === off;
+  if (!r.differs || !one(r.atHome, 'mine', false) || !one(r.back, 'mine', false) || !r.ok || r.published.join() !== 'mine') fail('a proposal is published where it was made', r);
+  if (r.away.length || r.refused.ok || !/belongs to the session/.test(r.refused.message) || r.leaked) fail('and nowhere else', r);
+  if (!one(r.unknown, 'old', true) || r.refusedOld.ok || r.leakedOld || r.discarded.length || !r.oldGone) fail('one from an unknown session can only be discarded', r);
+  await noErrors('P');
+  step('a proposed bundle stays with its session');
+}
+
 /** A's agent adds modules, renames, shares; B takes them by hand. */
 async function agentAndPeer() {
   await open('A');
@@ -463,6 +495,7 @@ try {
   await rig('up');
   const results = await Promise.allSettled([agentAndPeer(), userAndAutoMerge(), base(), oldSession(), briefs()]);
   for (const r of results) if (r.status === 'rejected') ((failed = true), console.error(`FAIL: ${r.reason.stack}`));
+  if (!failed) await proposalsStay(); // after the others: they check sound in real time
   if (!failed) step('PASS');
 } catch (e) {
   failed = true;

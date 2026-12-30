@@ -20,7 +20,7 @@ import {
 import * as changes from '../net/changes.js';
 import { sendMessage, stop, EFFORTS } from './agent.js';
 import { pageUsage, addUsage, rateLimit, CACHE_TTLS } from './llm.js';
-import { approve, pendingBundle, showApprovalGuide, showingGuideOf } from './tools.js';
+import { approve, discardBundle, pendingBundle, pendingWhere, showApprovalGuide, showingGuideOf } from './tools.js';
 import { requestTrial } from '../net/trials.js';
 import { dismissGuide } from '../ui/guide/guide.js';
 // Loaded with the chat so other modules (e.g. a Changes window) can hand tasks to the agent.
@@ -420,7 +420,7 @@ function Changes({ s }) {
   const labelOf = (id) =>
     id.startsWith('chat:') && findSession(id.slice(5)) ? sessionTitle(findSession(id.slice(5))) : vfs.overlays().find((o) => o.id === id)?.label ?? id;
   const trialLabel = trial && labelOf(trial.overlayId);
-  const approval = pendingBundle(s);
+  const approval = pendingBundle(s), where = pendingWhere(s);
   const showing = showingGuideOf(s);
   if (!pending.length && !unassigned.length && !trial && !last && !approval) return null;
   return (
@@ -428,21 +428,26 @@ function Changes({ s }) {
       {approval && (
         <div class="chat-approve" title={`A bundle the agent wrote for the session: ${approval.patch.map((f) => f.path).join(', ')}. Ask for changes first if you like: the agent proposes it again.`}>
           <span>
-            Ready: “{approval.label}” ({approval.patch.length} file{approval.patch.length === 1 ? '' : 's'})
+            Ready: “{approval.label}” ({approval.patch.length} file{approval.patch.length === 1 ? '' : 's'}){where === 'elsewhere' && ` in the session “${approval.session.name}”`}{where === 'unknown' && ' from an unknown session'}
           </span>
-          {approval.guide && (
+          {approval.guide && where === 'here' && (
             <button disabled={busy.value} onClick={() => (showing ? dismissGuide(`chat:${s.id}`) : showApprovalGuide(s))}>
               {showing ? 'Hide guide' : 'Show guide'}
             </button>
           )}
           <button
             class="chat-approve-btn"
-            disabled={busy.value || s.running.value}
-            title="Hide the guide and publish this bundle to the session"
+            disabled={busy.value || s.running.value || where !== 'here'}
+            title={where === 'here' ? 'Hide the guide and publish this bundle to the session' : where === 'elsewhere' ? `Open “${approval.session.name}” to publish it` : 'It was not recorded which session this belongs to, so it can’t be published'}
             onClick={() => run(async () => approve(s))}
           >
             Approve & publish
           </button>
+          {where === 'unknown' && (
+            <button disabled={busy.value || s.running.value} onClick={() => discardBundle(s)} title="Drop this proposal; the code stays as it is">
+              Discard
+            </button>
+          )}
         </div>
       )}
       {trial && (

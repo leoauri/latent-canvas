@@ -251,7 +251,7 @@ connected, undo recent actions, switch between sessions or join one from a link.
   yourself: `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`. It opens on the part of the
   canvas that was in view, with the playhead where it was, and a pill shows how far loading is (whatever the page fetches counts).
 - **Code changes** (`net/changes.js`, the Changes pill): what an agent commits waits in its chat as
-  "Ready". You can keep asking for changes, which join it. **Approve & publish** hides its
+  "Ready", and can be published only to the session it was made in. You can keep asking for changes, which join it. **Approve & publish** hides its
   onboarding guide and publishes everything as one change. The agent marks a follow-up to an
   earlier change with that change's id (`follows`). A bubble over the pill announces new changes.
   Each change shows what it follows or builds on and who has incorporated it.
