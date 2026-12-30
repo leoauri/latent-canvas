@@ -4,7 +4,12 @@
 //   frame it belongs to plus a fixed delay (the blocks arrive when the main thread gets to them,
 //   not on the audio clock; the delay absorbs that).
 
-// A context keeps a processor under its name for good: a changed one needs a new name to get into open pages.
+// A context keeps a processor under its name for good, and outlives this module (code edits, switching to a
+// session with other code). So each load of the module registers its processors under names of its own.
+const LOAD = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+const TAP_NAME = `latent-canvas-tap-${LOAD}`;
+const MIXER_NAME = `latent-canvas-mixer-${LOAD}`;
+
 const TAP = `
 class Tap extends AudioWorkletProcessor {
   constructor(o) {
@@ -32,7 +37,7 @@ class Tap extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('latent-canvas-tap-2', Tap);
+registerProcessor('${TAP_NAME}', Tap);
 
 class Mixer extends AudioWorkletProcessor {
   constructor(o) {
@@ -109,7 +114,7 @@ class Mixer extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('latent-canvas-mixer-2', Mixer);
+registerProcessor('${MIXER_NAME}', Mixer);
 `;
 const modules = new WeakMap(); // AudioContext -> Promise
 
@@ -124,7 +129,7 @@ const ensureModule = (ctx) => {
  */
 export async function createTap(ctx, size, onBlock) {
   await ensureModule(ctx);
-  const node = new AudioWorkletNode(ctx, 'latent-canvas-tap-2', {
+  const node = new AudioWorkletNode(ctx, TAP_NAME, {
     numberOfInputs: 1,
     numberOfOutputs: 1, // silent, but connected to the destination so the graph pulls the tap
     outputChannelCount: [1],
@@ -158,7 +163,7 @@ export const OUTPUT_DELAY = 3072;
  */
 export async function createMixer(ctx, { delay = OUTPUT_DELAY, capacity = ctx.sampleRate * 2 } = {}) {
   await ensureModule(ctx);
-  const node = new AudioWorkletNode(ctx, 'latent-canvas-mixer-2', {
+  const node = new AudioWorkletNode(ctx, MIXER_NAME, {
     numberOfInputs: 0,
     numberOfOutputs: 1,
     outputChannelCount: [2],
