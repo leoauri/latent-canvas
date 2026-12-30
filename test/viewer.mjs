@@ -88,6 +88,9 @@ async function main() {
   if (process.argv[2]) fs.cpSync(site, process.argv[2], { recursive: true, errorOnExist: true, force: false });
   const has = ['index.html', '.htaccess', 'session/session.json', 'session/state.automerge'].filter((f) => !fs.existsSync(path.join(site, f)));
   if (has.length) fail('missing from the export', has);
+  const kept = [...fs.readFileSync(path.join(site, '.htaccess'), 'utf8').matchAll(/<FilesMatch "(.*)">/g)].map((m) => new RegExp(m[1]));
+  const unkept = fs.readdirSync(path.join(site, 'assets')).filter((f) => !kept.some((re) => re.test(f)));
+  if (unkept.length || kept.some((re) => re.test('index.html') || re.test('app.json'))) fail('browsers keep the files named after their contents, and only those', unkept);
   const leaks = fs.readdirSync(path.join(site, 'assets')).filter((f) => fs.readFileSync(path.join(site, 'assets', f)).includes('OWN-SETTING'));
   if (leaks.length) fail("this machine's settings must not be in the page", leaks);
   step(`exported with its page (${(fs.statSync(zip).size / 1e6).toFixed(1)} MB)`);

@@ -58,6 +58,11 @@ const HTACCESS = `# For the exported session in this folder. Needs AllowOverride
   <FilesMatch "^sha256-[0-9a-f]+$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
+  # So are the app's. Each of the threads that run models loads the same large file, and asking whether it changed doesn't
+  # help: Apache sends compressed files again in full.
+  <FilesMatch "-[A-Za-z0-9_-]{8}\\.(js|wasm)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
 </IfModule>
 <IfModule mod_mime.c>
   AddType application/wasm .wasm
