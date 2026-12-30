@@ -13,9 +13,25 @@ import { EnginePill } from './app/EnginePill.jsx';
 import { PreviewFrame } from './app/PreviewFrame.jsx';
 import { Guide } from './ui/guide/Guide.jsx';
 import { PillRow } from './ui/pills.jsx';
+import { ViewPill } from './net/ViewPill.jsx';
+import { env } from '@live/runtime';
 import './main.css';
 
 export default function App() {
+  // An exported session on a web server: what is on the canvas, without what is for working on it.
+  if (env.view)
+    return (
+      <div class="layout">
+        <main class="layout-app">
+          <Workspace />
+        </main>
+        <Windows />
+        <PillRow>
+          <EnginePill />
+          <ViewPill />
+        </PillRow>
+      </div>
+    );
   return (
     <div class="layout">
       <main class="layout-app">

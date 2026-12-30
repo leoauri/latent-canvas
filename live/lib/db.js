@@ -1,7 +1,7 @@
 // Page-state persistence in IndexedDB: this browser only, never part of the session (peers and exports don't
 // get it; for that, net/shared.js). Stores: kv (structured-clone values by key),
 // blobs (large typed arrays), chats (full transcripts by id).
-import { persist } from '@live/runtime';
+import { persist, env } from '@live/runtime';
 
 const STORES = ['kv', 'blobs', 'chats'];
 const conn = persist('db.conn', null);
@@ -31,18 +31,25 @@ const done = (tx) =>
     tx.onerror = tx.onabort = () => reject(tx.error);
   });
 
+// On a page that shows an exported session, in memory.
+const memory = env.view && persist('db.memory', () => Object.fromEntries(STORES.map((s) => [s, new Map()]))).value;
+
 export async function get(store, key) {
+  if (memory) return memory[store].get(key);
   return req((await db()).transaction(store).objectStore(store).get(key));
 }
 export async function keys(store) {
+  if (memory) return [...memory[store].keys()];
   return req((await db()).transaction(store).objectStore(store).getAllKeys());
 }
 export async function put(store, key, value) {
+  if (memory) return void memory[store].set(key, value);
   const tx = (await db()).transaction(store, 'readwrite');
   tx.objectStore(store).put(value, key);
   return done(tx);
 }
 export async function del(store, key) {
+  if (memory) return void memory[store].delete(key);
   const tx = (await db()).transaction(store, 'readwrite');
   tx.objectStore(store).delete(key);
   return done(tx);

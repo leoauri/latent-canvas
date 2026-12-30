@@ -164,6 +164,7 @@ const composerOf = (windowId) => document.querySelector(`[data-window="${windowI
 
 // Alt+W (close the focused window) is the window system's, in ../ui/FloatingWindow.jsx.
 function onGlobalKey(e) {
+  if (env.view) return; // an exported session has no agent
   if (e.code !== 'Space' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
   const active = document.activeElement;
   const inComposer = active?.matches?.('.chat-composer textarea');

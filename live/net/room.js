@@ -136,6 +136,7 @@ export function defaultSignalURL() {
 
 /** Join a room ({ room, signal }), leaving the current one. */
 export function join(link) {
+  if (env.view) return; // an exported session has no peers
   if (active && current.value?.room === link.room && current.value?.signal === link.signal) return;
   leave();
   current.value = link;

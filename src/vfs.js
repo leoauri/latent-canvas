@@ -39,7 +39,7 @@
 // A trial runs an overlay's (merged) sources live without committing; only one at a time. It
 // ends with keep (commit what is running) or discard (swap the committed instances back).
 // onTrial(fn) listeners hear { phase: 'start'|'keep'|'discard', overlayId }.
-import { createStore, get, set, del, entries, clear } from 'idb-keyval';
+import { createStore, get, set, del, entries, clear } from './kv.js';
 import { collectErrors, record, reportError, errorText } from './errors.js';
 import { normalizePath } from './loader.js';
 import { merge3, hashSource, hasConflictMarkers, lineDiff } from './merge.js';
@@ -110,10 +110,11 @@ function historyEntry(e) {
 const sameChanges = (a, b) => a.size === b.size && [...a].every(([p, s]) => b.has(p) && b.get(p) === s);
 
 export class VFS {
-  constructor({ loader, disk, bundle, runCheck }) {
+  constructor({ loader, disk, bundle, runCheck, fixed = null }) {
     this.loader = loader;
     this.disk = disk; // true when the Vite dev server is there to persist to
     this.bundle = bundle; // files inlined at build time (or null in dev)
+    this.fixed = fixed; // an exported session's { base, files, modules } (exportLayer): runs instead of what is stored or bundled
     this.runCheck = runCheck; // (code) => Promise, evaluates a check script in page context
     this.base = new Map(); // path -> { source, mtime, diskMtime }
     this.layerId = null; // the open session's layer (null: none yet, nothing can be committed)
@@ -160,6 +161,15 @@ export class VFS {
   // ---- boot / sync -------------------------------------------------------------------
 
   async init() {
+    if (this.fixed) {
+      const { base, files, modules } = this.fixed;
+      this.base = new Map(Object.entries(base).map(([path, source]) => [path, { source, mtime: 0, diskMtime: null }]));
+      await this.putLayer('view', { files, modules });
+      await this._loadLayer('view');
+      this.committed = this._compose();
+      this._ensureOverlay(DEFAULT, { label: 'default', origin: 'agent' });
+      return this._changed();
+    }
     const local = new Map(await entries(fileStore).catch(() => []));
     let remote = null;
     if (this.disk) {

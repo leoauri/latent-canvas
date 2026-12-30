@@ -2,6 +2,7 @@
 // VFS and error bus, then renders the live entry module (live/main.jsx, default export =
 // root component). If the root fails to load or render, a recovery panel (owned by the
 // bootstrap, so it works even when every live module is broken) offers to revert.
+import { viewURL, loadView } from './viewed.js'; // first: see there
 import { h, render, Component } from 'preact';
 import liveBundle from 'virtual:live-bundle';
 import { installErrorCapture, reportError, record, errorText } from './errors.js';
@@ -28,12 +29,25 @@ const env = {
   entry: ENTRY,
 };
 
+// An exported session shown on a web server: { name, exported, assets, at, state, assetURL(id) }, else null.
+let shown = null;
+if (viewURL) {
+  try {
+    shown = await loadView();
+    const { name, exported, assets, at } = shown.manifest;
+    env.view = { name, exported, assets, at, state: shown.state, assetURL: (id) => `${viewURL}assets/${id}` };
+  } catch (e) {
+    render(h('p', { style: 'font:14px system-ui;padding:24px' }, `This session can't be shown: ${e.message}`), document.getElementById('root'));
+    throw e;
+  }
+}
+
 const loader = new Loader({ vendor, entry: ENTRY });
 let runtime;
 // A page can be kept off the shared live/ folder after reading it once (e2e stress tabs, which must
 // get each other's code only by publishing): set globalThis.__REDAW_NO_DISK__ before boot.
 const useDisk = isDev && !globalThis.__REDAW_NO_DISK__;
-const vfs = new VFS({ loader, disk: isDev, bundle: liveBundle, runCheck: (code) => runtime.runScript(code) });
+const vfs = new VFS({ loader, disk: isDev, bundle: liveBundle, runCheck: (code) => runtime.runScript(code), fixed: shown?.manifest.code });
 runtime = createRuntime({ vfs, loader, env });
 vendor['@live/runtime'] = runtime;
 globalThis.__redaw.runtime = runtime; // handy from devtools

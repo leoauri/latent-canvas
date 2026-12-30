@@ -182,3 +182,4 @@
 .net-transfer-code { max-height: 260px; overflow: auto; font-size: 12px; }
 .net-transfer-code summary { cursor: pointer; overflow-wrap: anywhere; }
 .net-transfer-code pre { margin: 4px 0; max-height: 200px; overflow: auto; font-size: 11px; }
+.net-pill-view, .net-pill-view:hover { cursor: default; background: var(--chat-bg); }

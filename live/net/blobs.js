@@ -29,7 +29,7 @@
 // or whose peer leaves go back in the queue; peers that time out or send bad data are struck, and
 // banned from that transfer for a while after MAX_STRIKES. Serving reads one chunk file at a time
 // per peer and waits for the channel to drain before each send.
-import { persist } from '@live/runtime';
+import { persist, env } from '@live/runtime';
 import * as room from './room.js';
 
 export const CHUNK_SIZE = 1 << 20;
@@ -109,6 +109,22 @@ async function rootOf(chunkHashes, size) {
   buf.set(chunkHashes);
   new DataView(buf.buffer).setBigUint64(chunkHashes.length, BigInt(size));
   return 'sha256-' + toHex(await sha256(buf));
+}
+
+// On a page that shows an exported session, its files come from next to it, when something asks for them.
+const served = env.view?.assets ?? {};
+const loads = persist('blobs.served', () => new Map()).value; // hash -> Promise<File>
+const isServed = (hash) => Object.hasOwn(served, hash);
+const servedIndex = () => Object.fromEntries(Object.entries(served).map(([h, a]) => [h, { size: a.size, name: a.name, type: a.type, folder: a.folder, added: env.view.exported, chunks: 0, have: 0, complete: true }]));
+function loadServed(hash) {
+  if (!loads.has(hash))
+    loads.set(hash, (async () => {
+      const { name, type } = served[hash];
+      const res = await fetch(env.view.assetURL(hash));
+      if (!res.ok) throw new Error(`${name ?? hash} can't be loaded (${res.status})`);
+      return new File([await res.blob()], name || hash, { type: type || '' });
+    })().catch((e) => (loads.delete(hash), Promise.reject(e)))); // tried again when asked for again
+  return loads.get(hash);
 }
 
 const toBlob = (data) => (data instanceof Blob ? data : new Blob([data]));
@@ -317,7 +333,7 @@ async function scan() {
     store.set(hash, e);
     if (complete && !isComplete(e)) saveMeta(e).catch(() => {});
   }
-  index.value = Object.fromEntries([...store].map(([h, e]) => [h, summary(e)]));
+  index.value = { ...servedIndex(), ...Object.fromEntries([...store].map(([h, e]) => [h, summary(e)])) };
   // Chunks of interrupted put()s and swap files: delete once they are old (another tab of this
   // origin may be writing them right now).
   const old = Date.now() - ORPHAN_AGE_MS;
@@ -391,7 +407,7 @@ export async function put(data, { name, type, folder } = {}) {
 export async function get(hash) {
   await ready();
   const e = store.get(hash);
-  if (!e || !isComplete(e)) return null;
+  if (!e || !isComplete(e)) return isServed(hash) ? loadServed(hash) : null;
   const { chunks } = await dirs();
   const files = await Promise.all(e.meta.chunks.map(async (hex) => (await chunks.getFileHandle(hex)).getFile()));
   return new File(files, e.meta.name || hash, { type: e.meta.type || '' });
@@ -399,6 +415,7 @@ export async function get(hash) {
 
 /** Whether the blob is complete locally. */
 export function has(hash) {
+  if (isServed(hash)) return true;
   const e = store.get(hash);
   return e ? isComplete(e) : !!index.value[hash]?.complete;
 }
@@ -412,7 +429,7 @@ export async function ensure(hash, { name, from } = {}) {
   if (!HASH_RE.test(hash)) throw new Error(`blobs: not a blob id: ${hash}`);
   await ready();
   const e = store.get(hash);
-  if (e && isComplete(e)) return get(hash);
+  if (isServed(hash) || (e && isComplete(e))) return get(hash);
   let d = pending.get(hash);
   if (!d) {
     d = { name: name ?? null, from: new Set() };

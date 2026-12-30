@@ -48,6 +48,8 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
+    // Relative, so that a build works in any folder of a web server, also as part of an exported session.
+    base: './',
     // anira locates its .wasm files relative to its own module; pre-bundling breaks that.
     optimizeDeps: { exclude: ['@anira-project/anira', 'onnxruntime-web'] },
     // anira's worker module (src/anira-worker.js) must be one self-contained ES module.

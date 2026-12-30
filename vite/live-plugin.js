@@ -7,6 +7,7 @@
 //   PUT    /__live/chat-archive/<id>  body = a page-chat record -> .redaw/chats/<id>.json (full transcript, survives
 //                                    cleared browser storage; the page writes it on every save)
 //   GET    /__live/modules        -> { modules: [...] }  the module library (vite/modules.js)
+//   GET    /__live/app            -> { root, files: [path] }  builds the app (for exported sessions); its files are under root
 //   GET    /__live/db             -> the open page's IndexedDB databases and stores (read-only,
 //          /__live/db/<db>/<store>[?values]   keys, or all { key, value }   relayed to the page,
 //          /__live/db/<db>/<store>/<key>      one value (?jkey=<json> for    src/db-bridge.js;
@@ -26,7 +27,8 @@
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import { execFile, execFileSync } from 'node:child_process';
 import { attachSignaling } from './signal.js';
 import { readLibrary } from './modules.js';
 
@@ -45,6 +47,23 @@ function enableCommitHooks(cwd) {
     git('config', 'core.hooksPath', '.githooks');
     console.log('[redaw] enabled commit hooks: git config core.hooksPath .githooks');
   } catch {} // not a git checkout
+}
+
+// The app as a visitor of an exported session gets it: built with the defaults instead of this machine's .env
+// (endpoints, signaling server), into a temporary folder. A new build replaces the one before it.
+const NEUTRAL = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_MODEL', 'OPENAI_MAX_TOKENS', 'REDAW_SIGNAL_URL', 'REDAW_PUBLIC_URL'];
+async function buildApp(cwd) {
+  const out = await fs.mkdtemp(path.join(os.tmpdir(), 'redaw-app-'));
+  try {
+    await new Promise((resolve, reject) =>
+      execFile(process.execPath, [path.join(cwd, 'node_modules/vite/bin/vite.js'), 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'error'],
+        { cwd, env: { ...process.env, NODE_ENV: 'production', ...Object.fromEntries(NEUTRAL.map((k) => [k, ''])) }, timeout: 120_000 },
+        (err, _out, stderr) => (err ? reject(new Error(`building the app failed: ${stderr.trim().slice(0, 1000) || err.message}`)) : resolve())));
+    return { out, files: JSON.parse(await fs.readFile(path.join(out, 'app.json'), 'utf8')) };
+  } catch (err) {
+    await fs.rm(out, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 /** dir: the live modules; modules: the folders of the module library (a later one wins for the same id). */
@@ -117,6 +136,14 @@ export default function livePlugin({ dir = 'live', modules = ['modules'] } = {})
       const files = isBuild ? await listFiles() : null;
       return `export default ${JSON.stringify(files)};`;
     },
+    // app.json: the files of the build, so that a page served from it can put them into an export (src/runtime.js appFiles).
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const files = [...new Set([...Object.keys(bundle), 'index.html', 'app.json'])].filter((f) => !f.endsWith('.map'));
+        this.emitFile({ type: 'asset', fileName: 'app.json', source: JSON.stringify(files) });
+      },
+    },
     configurePreviewServer(server) {
       if (server.httpServer) attachSignaling(server.httpServer);
     },
@@ -136,6 +163,32 @@ export default function livePlugin({ dir = 'live', modules = ['modules'] } = {})
         if (site && site !== 'same-origin' && site !== 'none') return send(403, { error: 'cross-site' }), false;
         return true;
       };
+
+      const builds = []; // newest last; the one before stays until the next, for an export still reading it
+      let building = Promise.resolve();
+      const drop = (b) => fsSync.rmSync(b.out, { recursive: true, force: true });
+      server.httpServer?.on('close', () => builds.splice(0).forEach(drop));
+      server.middlewares.use('/__live/app', async (req, res) => {
+        const send = sender(res);
+        if (!guard(req, send)) return;
+        if (req.method !== 'GET') return send(405, { error: 'method not allowed' });
+        try {
+          const rel = decodeURIComponent((req.url || '/').split('?')[0]).replace(/^\//, '');
+          if (!rel) {
+            const b = await (building = building.catch(() => {}).then(() => buildApp(server.config.root)));
+            builds.push(b);
+            if (builds.length > 2) drop(builds.shift());
+            return send(200, { root: `/__live/app/${path.basename(b.out)}/`, files: b.files });
+          }
+          const [id, ...rest] = rel.split('/');
+          const b = builds.find((x) => path.basename(x.out) === id);
+          if (!b?.files.includes(rest.join('/'))) return send(404, { error: 'no such file in the build' });
+          res.setHeader('content-type', 'application/octet-stream');
+          res.end(await fs.readFile(path.join(b.out, ...rest)));
+        } catch (err) {
+          send(500, { error: String(err.message || err) });
+        }
+      });
 
       server.middlewares.use('/__live/modules', async (req, res) => {
         const send = sender(res);

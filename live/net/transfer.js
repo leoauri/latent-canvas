@@ -1,6 +1,11 @@
 // Exporting a session to a file, and importing one as a new, independent session (its own document and room).
+// Unpacked on a web server, the same file is a page that shows the session (src/viewed.js; env.view in live code): visitors
+// can play with it, on a copy in memory.
 //
-//   session/session.json      { format, name, exported, code: { base, files, modules }, assets }
+//   index.html, assets/, …    the built app (src/runtime.js appFiles), its index.html pointing at session/
+//   .htaccess                 the headers models need, for Apache
+//   session/session.json      { format, name, exported, at, code: { base, files, modules }, assets }
+//     at                      the part of the canvas in view, with the size it was seen at
 //     code.base               path -> source: the whole base it ran on, so that a copy can run without this instance
 //     code.files              path -> { source, base }: the session's own code (its vfs layer), with what each was made from
 //     code.modules            the records of the modules added to it
@@ -14,7 +19,7 @@
 // An import runs someone's code in this page, so the interface shows what is in it first. The merge onto this instance's base is
 // the usual one of session layers. Peers get code only as published changes, so the session starts with one that has it all.
 import { Automerge } from '@automerge/automerge-repo';
-import { vfs } from '@live/runtime';
+import { vfs, appFiles } from '@live/runtime';
 import * as blobs from './blobs.js';
 import * as session from './session.js';
 import { flush } from './shared.js';
@@ -22,6 +27,7 @@ import { blobIds } from './prefetch.js';
 import { seedChange } from './changes.js';
 import { readZip, writeZip } from '../lib/zip.js';
 import { chat } from '../chat/store.js';
+import { viewAt } from '../app/canvas/view.js';
 
 const FORMAT = 1;
 const BLOB_ID = /sha256-[0-9a-f]{64}/g;
@@ -38,6 +44,55 @@ const SECRETS = [
   /\bllmkey=[\w.~%+-]{8,}/i,
   /[#&]room=[\w%-]{16,}/, // an invite link
 ];
+
+const HTACCESS = `# For the exported session in this folder. Needs AllowOverride FileInfo (or put this in the server's configuration).
+<IfModule mod_headers.c>
+  # Neural models run in threads that share memory, which browsers allow only with these two.
+  Header set Cross-Origin-Opener-Policy "same-origin"
+  Header set Cross-Origin-Embedder-Policy "require-corp"
+  Header set Cache-Control "no-cache"
+  # The session's files are named after their contents.
+  <FilesMatch "^sha256-[0-9a-f]+$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+</IfModule>
+<IfModule mod_mime.c>
+  AddType application/wasm .wasm
+  AddType text/javascript .js
+</IfModule>
+<IfModule mod_filter.c>
+  <IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/javascript application/json application/wasm
+  </IfModule>
+</IfModule>
+`;
+
+const escapeHTML = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+/** The app's index.html, showing the session next to it. Browsers run it only from https (or this machine): it says so elsewhere. */
+function viewerPage(html, name) {
+  const head = `<meta name="redaw-session" content="session/" />
+    <script>
+      if (location.protocol === 'file:' || !isSecureContext) addEventListener('DOMContentLoaded', () => {
+        const p = document.createElement('p');
+        p.style.cssText = 'font:14px/1.5 system-ui;padding:24px;margin:0';
+        p.textContent = 'This page only works from a web server with https:// (or on localhost), not opened as a file or over http://.';
+        document.body.replaceChildren(p);
+      });
+    </script>
+  </head>`;
+  const out = html.replace(/<title>[^<]*<\/title>/, () => `<title>${escapeHTML(name)}</title>`).replace('</head>', () => head);
+  if (!out.includes('redaw-session')) throw new Error("the app's index.html is not as expected");
+  return out;
+}
+
+/** The app's files for the zip. */
+async function viewerFiles(name) {
+  const files = await Promise.all((await appFiles()).map(async ({ path, blob }) => ({ name: path, data: await blob(), compress: true })));
+  const index = files.find((f) => f.name === 'index.html');
+  if (!index) throw new Error('the app has no index.html');
+  index.data = viewerPage(await index.data.text(), name);
+  return [...files, { name: '.htaccess', data: HTACCESS }];
+}
 
 /** A copy of a document's value to start another document with: Automerge's own types stay, but not its objects. */
 function copy(v) {
@@ -56,8 +111,9 @@ function* strings(v, path) {
 
 /**
  * The open session as a zip. `missing`: assets it names that aren't (completely) in this browser, left out. `secrets`: where
- * something looks like a key or an invite link. Both are for the user to decide on before the file goes anywhere.
- * @returns {Promise<{ blob: Blob, filename: string, files: number, assets: number, missing: string[], secrets: string[] }>}
+ * something looks like a key or an invite link. `noPage`: why it can't be put on a web server, if the app's files weren't to be
+ * had; it can still be imported. All are for the user to decide on before the file goes anywhere.
+ * @returns {Promise<{ blob: Blob, filename: string, files: number, assets: number, missing: string[], secrets: string[], noPage: string | null }>}
  */
 export async function exportSession() {
   const h = session.handle.peek();
@@ -97,14 +153,17 @@ export async function exportSession() {
   // No seed: whoever opens it must not add what their own page has.
   const base = doc.meta?.base;
   const fresh = Automerge.from({ meta: { name, created: Date.now(), seed: false, ...(base != null && { base }) }, state });
-  const manifest = { format: FORMAT, name, exported: Date.now(), code, assets };
+  const manifest = { format: FORMAT, name, exported: Date.now(), at: viewAt(), code, assets };
+  let noPage = null;
+  const page = await viewerFiles(name).catch((e) => ((noPage = String(e?.message || e)), []));
   const blob = await writeZip([
-    { name: 'session/session.json', data: JSON.stringify(manifest, null, 1) },
+    ...page,
+    { name: 'session/session.json', data: JSON.stringify(manifest, null, 1), compress: true },
     { name: 'session/state.automerge', data: Automerge.save(fresh) },
     ...assetFiles,
   ]);
   const slug = name.normalize('NFKD').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'session';
-  return { blob, filename: `${slug}-${new Date().toISOString().slice(0, 10)}.zip`, files: Object.keys(code.files).length, assets: assetFiles.length, missing, secrets: [...secrets] };
+  return { blob, filename: `${slug}-${new Date().toISOString().slice(0, 10)}.zip`, files: Object.keys(code.files).length, assets: assetFiles.length, missing, secrets: [...secrets], noPage };
 }
 
 const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);

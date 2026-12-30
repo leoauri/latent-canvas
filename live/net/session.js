@@ -39,7 +39,7 @@ const pendingRestore = persist('net.pendingRestore', null);
 const alwaysOn = persist('net.alwaysOn', null); // the always-on peer's settings (alwaysOn.js)
 
 export const current = computed(() => sessions.value.find((s) => s.doc === currentDoc.value) ?? null);
-export const shareLink = computed(() => (current.value ? makeLink(current.value, env.publicURL || undefined) : null));
+export const shareLink = computed(() => (current.value?.room ? makeLink(current.value, env.publicURL || undefined) : null));
 
 const unbind = [db.sync(sessions, 'net.sessions'), db.sync(currentDoc, 'net.currentDoc')];
 let disposed = false;
@@ -129,30 +129,43 @@ export async function open(docUrl) {
       await h.whenReady(['ready']);
       if (n !== opening || disposed) return;
     }
-    const onChange = () => {
-      version.value++;
-      const name = h.doc()?.meta?.name;
-      if (name && name !== current.value?.name) upsert({ ...current.value, name });
-    };
-    h.on('change', onChange);
-    offChange = () => h.off('change', onChange);
-    // Older documents: add the containers in a change of their own, before anything goes into them.
-    const d0 = h.doc();
-    if (!d0?.state || !d0?.code?.changes || !d0?.code?.incorporated)
-      h.change((d) => {
-        d.state ??= {};
-        d.code ??= {};
-        d.code.changes ??= {};
-        d.code.incorporated ??= {};
-      });
-    handle.value = h;
-    status.value = 'ready';
-    onChange();
+    show(h);
   } catch (e) {
     if (n !== opening) return;
     status.value = 'error';
     error.value = String(e.message || e);
   }
+}
+
+/** Makes a loaded document the open one. */
+function show(h) {
+  const onChange = () => {
+    version.value++;
+    const name = h.doc()?.meta?.name;
+    if (name && name !== current.value?.name) upsert({ ...current.value, name });
+  };
+  h.on('change', onChange);
+  offChange = () => h.off('change', onChange);
+  // Older documents: add the containers in a change of their own, before anything goes into them.
+  const d0 = h.doc();
+  if (!d0?.state || !d0?.code?.changes || !d0?.code?.incorporated)
+    h.change((d) => {
+      d.state ??= {};
+      d.code ??= {};
+      d.code.changes ??= {};
+      d.code.incorporated ??= {};
+    });
+  handle.value = h;
+  status.value = 'ready';
+  onChange();
+}
+
+/** The exported session this page shows (env.view): a copy in memory, without a room or a link. */
+function openView() {
+  const h = repo.import(env.view.state);
+  upsert({ doc: h.url, name: env.view.name, created: Date.now(), lastOpened: Date.now() });
+  currentDoc.value = h.url;
+  show(h);
 }
 
 /** Renames the open session (in the document, so peers see it too). */
@@ -247,6 +260,7 @@ function writeHash(s) {
 }
 
 function onHashChange() {
+  if (env.view) return;
   const link = parseLink(location.hash);
   if (link && link.doc !== currentDoc.value) return join(location.hash);
   // Same session, but the link may carry credentials: take them, and drop them from the URL either way.
@@ -260,6 +274,7 @@ window.addEventListener('hashchange', onHashChange);
 // (Reads kv directly rather than waiting on db.sync's hydration; on a module reload the persisted
 // signals already hold the values.)
 (async () => {
+  if (env.view) return openView();
   if (!sessions.value.length) {
     const [list, cur] = await Promise.all([db.get('kv', 'net.sessions'), db.get('kv', 'net.currentDoc')]).catch(() => []);
     if (Array.isArray(list) && !sessions.value.length) sessions.value = list;

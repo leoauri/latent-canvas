@@ -69,6 +69,20 @@ export async function moduleLibrary() {
   return (await res.json()).modules;
 }
 
+/**
+ * The built app, to put into an export (live/net/transfer.js): [{ path, blob() }]. The dev server builds it now, without
+ * this machine's settings; a build has a list of its own files.
+ */
+export async function appFiles() {
+  const read = async (url) => {
+    const res = await fetch(url, { headers: { 'x-redaw': '1' } });
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `${new URL(url, document.baseURI).pathname} is not available (${res.status})`);
+    return res;
+  };
+  const { root, files } = import.meta.env.DEV ? await (await read('/__live/app')).json() : { root: './', files: await (await read('./app.json')).json() };
+  return files.map((path) => ({ path, blob: async () => (await read(root + path)).blob() }));
+}
+
 export function createRuntime({ vfs, loader, env }) {
   const vfsVersion = signal(0);
   vfs.subscribe(() => (vfsVersion.value = vfs.version));
@@ -96,6 +110,7 @@ export function createRuntime({ vfs, loader, env }) {
     chatLog: (role, text, opts) => chatLog(role, text, { session: vfs.layerId, ...opts }),
     chatArchive,
     moduleLibrary,
+    appFiles,
     vfsVersion, // read .value inside a component to re-render on VFS changes
     runScript,
     logs: { read: readLog, on: onLog, record, reportError, format: formatValue, errorText },

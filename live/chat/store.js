@@ -4,7 +4,7 @@
 // (old module instance) and the re-rendered UI (new instance) share them. Closing a window never
 // touches its session. Transcripts live in IndexedDB (lib/db.js); UI prefs stay in localStorage.
 import { signal, computed } from '@preact/signals';
-import { persist, chatLog, chatArchive, vfs } from '@live/runtime';
+import { persist, chatLog, chatArchive, vfs, env } from '@live/runtime';
 import * as db from '../lib/db.js';
 import { windows as allWindows, firstRun, openWindow, updateWindow, findWindow, getWindow, showWindow, closeWindow } from '../ui/windows.js';
 
@@ -276,7 +276,7 @@ export const openChatWindow = (sessionId = newSession()) => openWindow('chat', {
 
 // The very first visit opens one window on the legacy session, where the single-window chat kept its rect.
 persist('chat.seeded', () => {
-  if (firstRun && !findWindow('chat'))
+  if (firstRun && !env.view && !findWindow('chat'))
     openWindow('chat', { sessionId: legacyId.value }, { rect: load('redaw.chat.rect', { x: null, y: null, w: 380, h: 560 }), collapsed: load('redaw.chat.collapsed', false) });
   return true;
 });

@@ -3,7 +3,7 @@
 // ctrl+wheel zooms, middle-drag pans. Touch: one finger pans where nothing takes it, two pinch.
 import { useEffect, useRef } from 'preact/hooks';
 import { effect } from '@preact/signals';
-import { logs } from '@live/runtime';
+import { logs, env } from '@live/runtime';
 import { view, panBy, zoomAt, toWorld } from './view.js';
 import { canvasItems } from './items.js';
 import Minimap from './Minimap.jsx';
@@ -290,7 +290,7 @@ export default function Canvas() {
       {items.map(({ id, Overlay }) => Overlay && <div key={id} class="canvas-overlay"><Overlay /></div>)}
       <Presence />
       <Minimap />
-      <div class="canvas-hud">{[...hints, 'Scroll: pan · Pinch: zoom · Shift+Space: agent chat (again, when empty: new chat)'].join(' · ')}</div>
+      <div class="canvas-hud">{[...hints, 'Scroll: pan · Pinch: zoom', !env.view && 'Shift+Space: agent chat (again, when empty: new chat)'].filter(Boolean).join(' · ')}</div>
     </div>
   );
 }

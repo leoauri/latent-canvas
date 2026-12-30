@@ -7,6 +7,7 @@
 // state holds what shared.js binds (what modules share); everything else stays local.
 import { Repo, NetworkAdapter, cbor } from '@automerge/automerge-repo';
 import { IndexedDBStorageAdapter } from '@automerge/automerge-repo-storage-indexeddb';
+import { env } from '@live/runtime';
 import * as room from './room.js';
 
 /** Bridges automerge-repo to the room: repo peer ids are exchanged in a hello per mesh peer. */
@@ -89,7 +90,7 @@ export const offered = new Set();
 
 const adapter = new MeshAdapter();
 export const repo = new Repo({
-  storage: new IndexedDBStorageAdapter('redaw-docs', 'documents'),
+  storage: env.view ? undefined : new IndexedDBStorageAdapter('redaw-docs', 'documents'), // an exported session is shown from memory
   network: [adapter],
   peerId: `redaw-${room.selfId}`,
   sharePolicy: async (_peerId, documentId) => !documentId || offered.has(documentId),

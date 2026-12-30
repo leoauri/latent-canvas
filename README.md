@@ -88,6 +88,7 @@ one commit. Rebases, cherry-picks and reverts keep their messages untouched.
 ```
 src/            bootstrap — the only code the agent cannot edit
   boot.js       starts everything; root error boundary + recovery panel (Ctrl+Alt+Z reverts)
+  viewed.js     pages that show an exported session: where it is, storage in memory
   ownership.js  which lines of a file an added module brought; replacing only inside or outside them
   loader.js     in-page ES module loader: sucrase (JSX/TS) → blob URLs, staged swaps, module graph
   vfs.js        virtual file system: base (IndexedDB ↔ disk) + per-session layers + overlays + history
@@ -243,6 +244,11 @@ connected, undo recent actions, switch between sessions or join one from a link.
   base it ran on, and the assets they name. Without history, chats, or what modules keep only on a page. An import is a
   new, independent session; its code is shown first, is merged onto this instance's base, and is published in the new session
   as one change, so that peers can get it.
+- **Exports as web pages** (`src/viewed.js`; `env.view` in live code): the same zip, unpacked into any folder of a web server, is
+  a page that shows the session. It carries the built app (in dev, built for the export without the settings in `.env`). Visitors can
+  play with it, on a copy in memory: nothing is stored or sent, there is no agent and there are no peers. It needs https, and for
+  models the two headers that the `.htaccess` in it sets on Apache (`mod_headers`, `AllowOverride FileInfo`); elsewhere set them
+  yourself: `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`.
 - **Code changes** (`net/changes.js`, the Changes pill): what an agent commits waits in its chat as
   "Ready". You can keep asking for changes, which join it. **Approve & publish** hides its
   onboarding guide and publishes everything as one change. The agent marks a follow-up to an

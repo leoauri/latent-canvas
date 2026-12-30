@@ -32,7 +32,7 @@ async function run(busy, fn) {
 const doExport = () =>
   run('Exporting…', async () => {
     const r = await exportSession();
-    if (r.missing.length || r.secrets.length) job.value = { ready: r };
+    if (r.missing.length || r.secrets.length || r.noPage) job.value = { ready: r };
     else download(r);
   });
 
@@ -65,6 +65,7 @@ export function Transfer() {
             <p class="net-error">This looks like it holds a key or an invite link, which anyone with the file could read: {names(ready.secrets)}</p>
           )}
           {ready.missing.length > 0 && <p class="net-error">Not in this browser, so not in the export: {names(ready.missing)}</p>}
+          {ready.noPage && <p class="net-error">It can be imported, but not put on a web server: {ready.noPage}</p>}
           <div class="net-row net-actions">
             <button onClick={() => download(ready)}>Save anyway</button>
             {cancel}
@@ -105,6 +106,7 @@ export function Transfer() {
           {busy && <span class="net-muted">{busy}</span>}
         </div>
       )}
+      {!ready && !review && <p class="net-hint">Import the file here, or unpack it on a web server (https) for a page that shows the session.</p>}
       {error && <p class="net-error">{error}</p>}
     </section>
   );

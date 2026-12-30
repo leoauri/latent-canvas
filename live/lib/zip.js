@@ -1,6 +1,6 @@
-// Zip files, as much as session exports need (net/transfer.js): writing without compression, the contents staying
-// Blobs, so large files are never all in memory; reading those and compressed ones (someone may have unpacked
-// and packed them again). No zip64: a file or an archive of 4 GB or more is refused.
+// Zip files, as much as session exports need (net/transfer.js): contents stay Blobs, so large files are never all in memory
+// (compressing is for the app's own files, which are small enough). Reads its own and those of other tools (someone may have
+// unpacked and packed one again). No zip64: a file or an archive of 4 GB or more is refused.
 const LIMIT = 0xffffffff;
 const UTF8 = 0x0800; // flag: names are UTF-8
 
@@ -31,7 +31,7 @@ function record(fields) {
   return out.buffer;
 }
 
-/** @param {{ name: string, data: Blob | Uint8Array | string }[]} files @returns {Promise<Blob>} */
+/** @param {{ name: string, data: Blob | Uint8Array | string, compress?: boolean }[]} files @returns {Promise<Blob>} */
 export async function writeZip(files) {
   const parts = [];
   const central = [];
@@ -44,12 +44,13 @@ export async function writeZip(files) {
   for (const f of files) {
     const blob = f.data instanceof Blob ? f.data : new Blob([f.data]);
     const name = new TextEncoder().encode(f.name);
+    const packed = f.compress ? await new Response(blob.stream().pipeThrough(new CompressionStream('deflate-raw'))).blob() : blob;
     const start = offset;
-    if (start + blob.size >= LIMIT) throw new Error('the export would be 4 GB or more, which this zip format cannot hold');
+    if (start + packed.size >= LIMIT || blob.size >= LIMIT) throw new Error('the export would be 4 GB or more, which this zip format cannot hold');
     // From "version needed" to "extra length": the same in both headers.
-    const common = [[2, 20], [2, UTF8], [2, 0], [2, time], [2, date], [4, await crc32(blob)], [4, blob.size], [4, blob.size], [2, name.length], [2, 0]];
-    parts.push(record([[4, 0x04034b50], ...common]), name, blob);
-    offset += 30 + name.length + blob.size;
+    const common = [[2, 20], [2, UTF8], [2, f.compress ? 8 : 0], [2, time], [2, date], [4, await crc32(blob)], [4, packed.size], [4, blob.size], [2, name.length], [2, 0]];
+    parts.push(record([[4, 0x04034b50], ...common]), name, packed);
+    offset += 30 + name.length + packed.size;
     central.push(record([[4, 0x02014b50], [2, 20], ...common, [2, 0], [2, 0], [2, 0], [4, 0], [4, start]]), name);
     centralSize += 46 + name.length;
   }
