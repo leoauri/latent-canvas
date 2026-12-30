@@ -171,6 +171,18 @@ async function live() {
     const latent = codes.at(-1);
     r.latents = latent.dim === 4 && Math.abs(latent.rate - 46.875) < 1e-6;
 
+    // Latents held longer than a voice may be silent, end to end: one voice throughout, which still ends once nothing comes
+    const long = M.runModel('blocks.' + block('turn').id, { out: 't.long' }), held = collect('t.long'), from = ctx.currentTime * sr;
+    for (let i = 0; i < 4; i++) {
+      await until(() => ctx.currentTime * sr >= from + i * 0.6 * sr);
+      long.handler({ kind: 'latent', data: Float32Array.of(i + 1, 0, 0, 0), dim: 4, rate: 1 / 0.6, start: Math.round(from + i * 0.6 * sr), voice: 'long' });
+    }
+    await until(() => held.some((m) => m.kind === 'latent' && Math.abs(m.data[0] + 4) < 1e-5));
+    const frames = held.filter((m) => m.kind === 'latent');
+    r.heldIsOneVoice = !held.some((m) => m.kind === 'end') && frames.slice(1).every((m, i) => Math.abs(m.start - frames[i].start - sr / m.rate) <= 1);
+    r.heldEnds = await until(() => held.at(-1).kind === 'end').then(() => true);
+    long.stop(), held.off();
+
     // Several outputs, and values read whole
     wire(b, 'out', block('split'), 'in');
     r.twice = await settled(collect(id('split', 'twice')), 0.4);

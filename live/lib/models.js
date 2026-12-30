@@ -153,6 +153,8 @@ function holdResample(hop, fn, snap = (start) => start) {
   };
   feed.stop = () => clearInterval(timer);
   feed.busy = () => held !== null && next < until;
+  /** Whether the latest frame still holds on the context's clock, even if all its grid points are out. */
+  feed.holds = () => held !== null && ctx.currentTime * ctx.sampleRate < until;
   return feed;
 }
 
@@ -217,7 +219,11 @@ export function runModel(id, { out = id, other } = {}) {
     further.forEach((open, i) => {
       for (const [key, f] of open) if (now - f.last > VOICE_IDLE_MS + (f.recent.at(-1).rate ? 1000 / f.recent.at(-1).rate : 0)) leave(i, key);
     });
-    if (inputs.length) for (const [key, v] of voices) if (drained(v) && (v.ending || now - v.last > VOICE_IDLE_MS)) close(key, v);
+    if (inputs.length) for (const [key, v] of voices) {
+      if (v.feeds[0].holds?.()) v.last = now; // a long frame still held is not idle
+      if (!drained(v)) v.last = now;
+      else if (v.ending || now - v.last > VOICE_IDLE_MS) close(key, v);
+    }
   }, 10);
   const takes = (msg, i) => {
     const t = inputs[i];
