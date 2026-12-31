@@ -247,8 +247,10 @@ connected, undo recent actions, switch between sessions or join one from a link.
 - **Exports as web pages** (`src/viewed.js`; `env.view` in live code): the same zip, unpacked into any folder of a web server, is
   a page that shows the session. It carries the built app (in dev, built for the export without the settings in `.env`). Visitors can
   play with it, on a copy in memory: nothing is stored or sent, there is no agent and there are no peers. It needs https, and for
-  models the two headers that the `.htaccess` in it sets on Apache (`mod_headers`, `AllowOverride FileInfo`); elsewhere set them
-  yourself: `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`. It opens on the part of the
+  models and loading speed the headers that the `.htaccess` in it sets on Apache (`mod_headers`, `AllowOverride FileInfo`); elsewhere set them
+  yourself: `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, and the `Cache-Control` it gives the
+  files named after their contents (`no-cache` overall, `public, max-age=31536000, immutable` for `sha256-…` and content-hashed
+  `*.js`/`*.wasm`), or each visit fetches the wasm the model threads share again. It opens on the part of the
   canvas that was in view, with the playhead where it was, and a pill shows how far loading is (whatever the page fetches counts).
 - **Code changes** (`net/changes.js`, the Changes pill): what an agent commits waits in its chat as
   "Ready", and can be published only to the session it was made in. You can keep asking for changes, which join it. **Approve & publish** hides its
