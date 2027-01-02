@@ -3,9 +3,10 @@
 // ctrl+wheel zooms, middle-drag pans. Touch: one finger pans where nothing takes it, two pinch.
 import { useEffect, useRef } from 'preact/hooks';
 import { effect } from '@preact/signals';
-import { logs, env } from '@live/runtime';
+import { env } from '@live/runtime';
 import { view, panBy, zoomAt, toWorld } from './view.js';
-import { canvasItems } from './items.js';
+import { canvasItems, callItem as call } from './items.js';
+import { press, drawSelecting } from './selection.js';
 import Minimap from './Minimap.jsx';
 import Presence from './Presence.jsx';
 import './locate.js'; // guides can point at what is on it
@@ -33,20 +34,6 @@ export function showMessage(msg, { ms = 10000, kind = 'error' } = {}) {
   return el;
 }
 
-// An item that throws is reported once per message, and doesn't keep the others from working.
-const failed = new Map(); // `${id}:${call}` -> last message
-function call(item, name, ...args) {
-  const key = `${item.id}:${name}`;
-  try {
-    const r = item[name]?.(...args);
-    failed.delete(key);
-    return r;
-  } catch (e) {
-    const text = String(e?.message || e);
-    if (failed.get(key) !== text) logs.reportError(e, `canvas item ${item.id}: ${name}`);
-    failed.set(key, text);
-  }
-}
 const frontFirst = () => canvasItems().reverse();
 
 /** Stores dropped files in the assets. `rest`: something on the canvas took others of the same drop. */
@@ -141,6 +128,9 @@ export default function Canvas() {
         call(item, 'draw', ctx, v, { w, h });
         ctx.restore();
       }
+      ctx.save();
+      drawSelecting(ctx, v);
+      ctx.restore();
     }
 
     const local = (e) => {
@@ -192,13 +182,8 @@ export default function Canvas() {
       const pan = () => (drag = { id: e.pointerId, x: e.clientX, y: e.clientY });
       if (e.button === 1) (e.preventDefault(), pan());
       else {
-        const p = at(e);
-        for (const item of frontFirst()) {
-          const gesture = call(item, 'onPointerDown', p, e);
-          if (!gesture) continue;
-          drag = { id: e.pointerId, gesture };
-          break;
-        }
+        const gesture = press(at(e), e);
+        if (gesture) drag = { id: e.pointerId, gesture };
         if (!drag && e.pointerType === 'touch') pan();
       }
       if (drag) canvas.setPointerCapture(e.pointerId);
@@ -283,7 +268,7 @@ export default function Canvas() {
   }, []);
 
   const items = canvasItems();
-  const hints = items.map((item) => call(item, 'hint')).filter(Boolean);
+  const hints = new Set(items.flatMap((item) => (call(item, 'hint') || '').split(' · '))); // two items can have the same thing to say
   return (
     <div class="canvas">
       <canvas ref={ref} class="canvas-surface" />

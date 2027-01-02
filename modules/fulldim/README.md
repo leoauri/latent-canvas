@@ -13,6 +13,17 @@ the canvas for nothing: you arrange points as you like, and explore by going bet
 
 Enter makes new random numbers, Backspace removes, Esc leaves the point.
 
+**Several at once**: Alt+drag on empty canvas selects the points the marquee touches (Shift adds), Shift+click adds or removes one.
+Dragging one of them moves them all (Shift keeps to one axis), Alt+drag copies them, also with Alt pressed or released in the middle,
+Ctrl/⌘+D puts copies right after them, Backspace removes them, and Enter gives all that can have them new random numbers. None of
+this changes where you are, unless that point is removed: only a plain click on a point goes there (and the press of a drag, if
+the point wasn't one of several). Clips (module `clips`) that the marquee touches are selected, moved, copied and removed along with the points.
+
+- Places on lines follow their ends. In a selection that has points too they stay where they are on their line, so they sound the
+  same; several of them alone slide together.
+- Copies of points take the lines between them along. A place copied without its line's ends is a second place on the same line;
+  with one of them, it is on a line from the copy of that end to the other one. Mappings stay with the originals.
+
 The points and mappings are shared with the session. Where you are is your own: every page goes through the same map for itself.
 
 It is connected to nothing, and makes no sound by itself. These are the hooks (`store.js`), for a session's own code:
@@ -21,6 +32,8 @@ It is connected to nothing, and makes no sound by itself. These are the hooks (`
 activeVector.value                                  // the vector you are at, or null; reactive
 widths.add('my-patch', { dim: () => 12 });          // what new points are for takes 12 dimensions
 goTo(id); updatePoint(id, { t: 0.3 });              // go to a point, slide along a line, from anything
+enter(id);                                          // go to a point without selecting it: for a sequence, say
+selection.value; select([id, id2]);                 // the selected points (not the same as the active one), and selecting
 press('cc:1:32', { label: 'S1' });                  // a button was pressed: go to its point, or map it to the active one
 ```
 
@@ -34,7 +47,8 @@ navigator.requestMIDIAccess().then((midi) => midi.inputs.forEach((input) => (inp
 })));
 ```
 
-The canvas item has `locate(what)`, for hint arrows: the rectangle of a point by its id, `'active'`, `'selected'`, or a kind.
+The canvas item has `locate(what)`, for hint arrows: the rectangle of a point by its id, `'active'`, `'selected'` (of
+several, the last one), or a kind. `selected` is the id of that one; writing it selects one point alone.
 
 For example as a block, with the module `blocks`:
 

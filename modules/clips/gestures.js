@@ -1,10 +1,10 @@
-// Presses on the canvas: selecting, moving, trimming and copying clips, and the marquee. Those while a key is held are
+// Presses on the canvas: selecting, moving, trimming and copying clips. Those while a key is held are
 // in tools.js, those on the stretch handles in stretch.js.
 import { signal } from '@preact/signals';
 import { view } from '../../app/canvas/view.js';
-import { timeToX, xToTime } from '../timeline/axis.js';
+import { xToTime } from '../timeline/axis.js';
 import { isMenuPress } from '../timeline/typing.js';
-import { clips, selection, duration, moveClips, removeClips, duplicateClips, bringToFront, heightOf, trimClip } from './store.js';
+import { clips, selection, clipById, moveClips, removeClips, duplicateClips, bringToFront, trimClip } from './store.js';
 import { boxOf, clipAt } from './draw.js';
 import { toolCursor, toolPress } from './tools.js';
 import { handleAt, dragHandle } from './stretch.js';
@@ -13,7 +13,6 @@ const DRAG_PX = 3;
 const EDGE_PX = 6, MIN_EDGED = 16; // narrower clips can only be moved: zoom in to trim them
 
 export const hover = signal(null); // clip id
-export const marquee = signal(null); // { x, y, w, h }, world
 
 function edgeAt(c, p) {
   const b = boxOf(c, view.peek());
@@ -40,9 +39,13 @@ export function onPointerDown(p, e) {
   const c = clipAt(p);
   const edge = c && !e.altKey && !e.shiftKey && edgeAt(c, p);
   if (edge) return dragEdge(c, edge, p);
-  if (c) return dragClips(c, p, e);
-  if (e.altKey) return drawMarquee(p, e.shiftKey ? selection.peek() : []);
-  selection.value = []; // and the press goes on to what is behind (the playhead)
+  return c && dragClips(c, p, e); // others go on to what is behind (the playhead); the canvas deselects
+}
+
+/** Moves the selected clips, for a press on something else that is selected with them. */
+export function dragSelection(p, e) {
+  const c = selection.peek().map(clipById).findLast(Boolean);
+  return c && dragClips(c, p, e, true);
 }
 
 function dragEdge(c, edge, p) {
@@ -60,11 +63,12 @@ function dragEdge(c, edge, p) {
   };
 }
 
-function dragClips(c, p, e) {
-  const was = selection.peek(), selected = was.includes(c.id);
+/** `joined`: the press was on something else, so a click isn't for c. */
+function dragClips(c, p, e, joined = false) {
+  const was = selection.peek(), selected = was.includes(c.id), adds = e.shiftKey && !e.altKey;
   // An unselected clip is selected alone (Shift: too); a selected one keeps the group.
-  const ids = selected ? [...was.filter((id) => id !== c.id), c.id] : e.shiftKey && !e.altKey ? [...was, c.id] : [c.id];
-  let deselect = selected && e.shiftKey && !e.altKey; // Shift+click on a selected one, unless it becomes a drag
+  const ids = selected ? [...was.filter((id) => id !== c.id), c.id] : adds ? [...was, c.id] : [c.id];
+  let deselect = selected && adds && !joined; // Shift+click on a selected one, unless it becomes a drag
   selection.value = ids;
   if (!e.altKey) bringToFront(ids);
 
@@ -100,6 +104,7 @@ function dragClips(c, p, e) {
   window.addEventListener('keydown', onModifier);
   window.addEventListener('keyup', onModifier);
   return {
+    together: selected || adds,
     move: (q, ev) => ((last = q), apply(ev)),
     up() {
       done();
@@ -111,21 +116,5 @@ function dragClips(c, p, e) {
       dropCopies();
       if (moving) moveClips(from, 0, 0);
     },
-  };
-}
-
-/** Selects the clips the rectangle touches, besides those in `base`. */
-function drawMarquee(p, base) {
-  selection.value = base;
-  const end = () => (marquee.value = null);
-  return {
-    move(q) {
-      if (!marquee.peek() && Math.hypot(q.sx - p.sx, q.sy - p.sy) < DRAG_PX) return;
-      const m = (marquee.value = { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(q.x - p.x), h: Math.abs(q.y - p.y) });
-      const touched = clips.peek().filter((c) => timeToX(c.t) <= m.x + m.w && timeToX(c.t + duration(c)) >= m.x && c.y <= m.y + m.h && c.y + heightOf(c) >= m.y);
-      selection.value = [...new Set([...base, ...touched.map((c) => c.id)])];
-    },
-    up: end,
-    cancel: () => (end(), (selection.value = base)),
   };
 }

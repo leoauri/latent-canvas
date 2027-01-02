@@ -1,5 +1,5 @@
-// Shortcuts for the selected point or mapping.
-import { selected, active, pointById, reroll, canReroll, removePoint, leave, selectedMapping, mappingOf, removeMapping } from './store.js';
+// Shortcuts for the selected points or mapping. Delete and ⌘/Ctrl+D for points are the canvas's (canvas.js: selecting).
+import { selection, active, pointById, reroll, rerollAll, canReroll, leave, selectedMapping, mappingOf, removeMapping } from './store.js';
 import { cancelDrag } from './palette.jsx';
 
 const NOT_TEXT = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'color', 'file', 'image']);
@@ -12,7 +12,7 @@ function take(e) {
   e.stopImmediatePropagation();
 }
 
-// Before the others' listeners: a clip can still be selected while a point is, and Backspace is for the point.
+// Before the others' listeners: a clip can still be selected while a mapping is, and Backspace is for the mapping.
 function onKey(e) {
   if (e.repeat) return void (e.key === taken && take(e)); // held, it doesn't go on to the clip either
   taken = null;
@@ -21,11 +21,10 @@ function onKey(e) {
   if (e.key === 'Escape') return void (active.peek() && leave()); // others may have a use for it as well
   const remove = e.key === 'Backspace' || e.key === 'Delete', mapping = selectedMapping.peek();
   if (remove && mappingOf(mapping)) return take(e), removeMapping(mapping);
-  const p = pointById(selected.peek());
-  const act = remove ? removePoint : e.key === 'Enter' && canReroll(p) && !e.target?.closest?.('button, a') ? reroll : null;
-  if (!p || !act) return;
+  const ids = selection.peek();
+  if (e.key !== 'Enter' || e.target?.closest?.('button, a') || !ids.some((id) => canReroll(pointById(id)))) return;
   take(e);
-  act(p.id);
+  ids.length > 1 ? rerollAll(ids) : reroll(ids[0]);
 }
 window.addEventListener('keydown', onKey, true);
 export const dispose = () => window.removeEventListener('keydown', onKey, true);

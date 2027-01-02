@@ -18,8 +18,9 @@ import { randomVector, unexploredVector, randomSpiral, spiralOffset, mix, pack, 
 export const points = persist('fulldim.points', []);
 /** The point whose vector goes out, on this page. */
 export const active = persist('fulldim.active', null);
-/** The point pressed last, on this page: it shows its handles, and shortcuts are for it. */
+/** The selected point, on this page; of several, the one selected last. Writing it selects that one alone. */
 export const selected = persist('fulldim.selected', null);
+const group = persist('fulldim.group', []); // ids when several are selected, `selected` last: if it isn't, this is out of date
 /** How many dimensions new points get is said by what connects them to something: widths.add('<its id>', { dim: () => 12 or null }). Reactive. */
 export const widths = registry('fulldim.widths');
 export const wantedDim = computed(() => widths.all().map((w) => w.dim()).find(Boolean) ?? null);
@@ -56,6 +57,16 @@ const byId = computed(() => new Map(points.value.map((p) => [p.id, p])));
 export const pointById = (id) => byId.value.get(id) ?? null;
 /** Back to front, as drawn and pressed. A place on a line is small and starts on top of a point: behind one it would be lost. */
 export const layers = computed(() => [...points.value.filter((p) => !isLine(p)), ...points.value.filter(isLine)]);
+
+/** Ids of all selected points that there are, `selected` last. Shortcuts are for them. To write it: select. */
+export const selection = computed(() => (group.value.at(-1) === selected.value ? group.value : [selected.value]).filter((id) => byId.value.has(id)));
+/** Selects these points and nothing else, without going anywhere. */
+export const select = (ids) =>
+  batch(() => {
+    group.value = ids;
+    selected.value = ids.at(-1) ?? null;
+    selectedMapping.value = null;
+  });
 
 export const DEFAULT_DIM = 128;
 const widthOf = (p) => unpack(p.v ?? p.freqs)?.length;
@@ -99,12 +110,14 @@ function roll(kind) {
   return { freqs: pack(freqs), phases: pack(phases) };
 }
 
-/** Selects a point and, if it has a vector, goes there. Null selects nothing; the active one stays. */
-export function goTo(id) {
-  selected.value = id;
-  selectedMapping.value = null;
-  if (hasVector(pointById(id))) active.value = id;
-}
+/** Makes a point the active one, if it has a vector, and leaves the selection as it is. */
+export const enter = (id) => void (hasVector(pointById(id)) && (active.value = id));
+/** Selects a point (alone) and, if it has a vector, goes there. Null selects nothing; the active one stays. */
+export const goTo = (id) =>
+  batch(() => {
+    select(id == null ? [] : [id]);
+    enter(id);
+  });
 /** Goes nowhere: no vector is active. */
 export const leave = () => void (active.value = null);
 
@@ -122,21 +135,66 @@ export function placePoint(p, behind) {
   return p;
 }
 export const addPoint = (kind, fields) => placePoint(newPoint(kind, fields));
-export function updatePoint(id, patch) {
-  if ('t' in patch) forget();
-  points.value = points.peek().map((p) => (p.id === id ? { ...p, ...patch } : p));
+export const updatePoint = (id, patch) => updatePoints({ [id]: patch });
+/** Changes several points at once: { [id]: patch }. */
+export function updatePoints(patches) {
+  if (Object.values(patches).some((patch) => 't' in patch)) forget();
+  points.value = points.peek().map((p) => (Object.hasOwn(patches, p.id) ? { ...p, ...patches[p.id] } : p));
 }
 
-/** Lines go with their ends, and mappings with their point. */
-export function removePoint(id) {
-  const gone = new Set(points.peek().filter((p) => p.id === id || (isLine(p) && (p.a === id || p.b === id))).map((p) => p.id));
-  act('remove point', () => {
+/** Lines go with their ends, and mappings with their point. In a gesture, unnamed: it is one step to undo then. */
+export function dropPoints(ids) {
+  const out = new Set(ids), gone = new Set(points.peek().filter((p) => out.has(p.id) || (isLine(p) && (out.has(p.a) || out.has(p.b)))).map((p) => p.id));
+  const left = selection.peek().filter((id) => !gone.has(id));
+  batch(() => {
     points.value = points.peek().filter((p) => !gone.has(p.id));
     keepMappings((_, m) => !gone.has(m.point));
+    if (!pointById(active.peek())) active.value = null;
+    if (!pointById(selected.peek())) (group.value = left), (selected.value = left.at(-1) ?? null);
   });
-  for (const s of [active, selected]) if (!points.peek().some((p) => p.id === s.peek())) s.value = null;
+}
+export const removePoints = (ids) => act(ids.length > 1 ? 'remove points' : 'remove point', () => dropPoints(ids));
+export const removePoint = (id) => removePoints([id]);
+
+/**
+ * Copies points onto the same places, and selects the copies, which it returns. Lines between copied points come along, and
+ * go between the copies. A place on a line that is copied without its two ends stays on them: the copy is a second place on
+ * the same line, or if one end is copied, on one from there to the other end. Mappings stay with the originals: a trigger
+ * goes to one point.
+ */
+export function copyPoints(ids) {
+  const given = new Set(ids), isCopied = (p) => given.has(p.id) || (isLine(p) && given.has(p.a) && given.has(p.b));
+  const from = points.peek().filter(isCopied), to = new Map(from.map((p) => [p.id, crypto.randomUUID()])), end = (id) => to.get(id) ?? id;
+  const copies = from.map((p) => ({ ...p, id: to.get(p.id), ...(isLine(p) && { a: end(p.a), b: end(p.b) }) }));
+  if (!copies.length) return [];
+  points.value = [...points.peek(), ...copies];
+  select([...to].sort(([a], [b]) => ids.indexOf(a) - ids.indexOf(b)).map(([, id]) => id)); // the same one is last
+  return copies;
+}
+/**
+ * Where points `from` (as they were when the move began) are once they are moved by dx, dy together, as patches. Places on
+ * lines go along with the ends that move. Without any, they slide along their line, as far as the move goes in its
+ * direction; but not among points that are being arranged, where that would change what they sound like, unless they are
+ * copies (`slide`), which would lie unseen on their originals.
+ */
+export function movedBy(from, dx, dy, { slide = !from.some((p) => !isLine(p)) } = {}) {
+  const ids = new Set(from.map((p) => p.id)), patches = {};
+  for (const p of from) {
+    if (!isLine(p)) patches[p.id] = { x: p.x + dx, y: p.y + dy };
+    else if (slide && !ids.has(p.a) && !ids.has(p.b)) {
+      const a = pointById(p.a), b = pointById(p.b), lx = b?.x - a?.x, ly = b?.y - a?.y, d2 = lx * lx + ly * ly;
+      patches[p.id] = { t: p.t + (d2 > 0 ? (dx * lx + dy * ly) / d2 : 0) }; // 0: its ends are on top of each other
+    }
+  }
+  return patches;
 }
 
+/** New random numbers for all of several points that can have them. What is heard stays the same point. */
+export function rerollAll(ids) {
+  const own = ids.map((id) => pointById(id)).filter(canReroll).map((p) => (p.kind === 'walk' ? p.b : p.id)), was = active.peek();
+  act('new random points', () => new Set(own).forEach(reroll)); // a spiral once, however many places on it there are
+  active.value = was;
+}
 /** New random numbers for a point; for a spiral, or a place on it, a new spiral. */
 export function reroll(id) {
   let p = pointById(id);
@@ -220,11 +278,10 @@ export function removeMapping(trigger) {
 export function press(trigger, { label } = {}) {
   const to = mappingOf(trigger)?.point;
   if (to) {
-    const chosen = selectedMapping.peek();
-    batch(() => {
-      goTo(to);
-      if (chosen) (selected.value = null), (selectedMapping.value = chosen); // Delete stays for the mapping, not the point
-    });
+    // Playing on doesn't lose what Delete is for: a selected mapping, or several points.
+    if (selectedMapping.peek()) (selected.value = null), enter(to);
+    else if (selection.peek().length > 1) enter(to);
+    else goTo(to);
     return pointById(to);
   }
   const p = pointById(active.peek());

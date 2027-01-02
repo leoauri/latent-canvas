@@ -1,6 +1,6 @@
 {
   "name": "Clips",
-  "version": "1.7",
+  "version": "1.8",
   "description": "Clips of latent vectors on the timeline, shared with everyone in the session: move, trim, split, mute, stretch, copy, marquee-select and delete them, or drop latent files from Assets. While playing they are sent out as a stream of latent frames; to hear them, connect a decoder model and an output to it.",
   "requires": ["timeline"]
 }

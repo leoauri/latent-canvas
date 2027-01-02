@@ -2,7 +2,7 @@
 import { signal } from '@preact/signals';
 import { toScreen } from '../../app/canvas/view.js';
 import { act } from '../../net/shared.js';
-import { points, layers, active, selected, dims, pointById, placeOf, vectorOf, isLine, scaleOf, hasVector, canReroll, goTo, updatePoint, removePoint, reroll, pin, link, canLink, mappings, mappingOf, selectedMapping } from './store.js';
+import { points, layers, active, selected, selection, select, dims, pointById, placeOf, vectorOf, isLine, scaleOf, hasVector, canReroll, goTo, enter, updatePoint, updatePoints, movedBy, copyPoints, dropPoints, removePoint, removePoints, reroll, pin, link, canLink, mappings, mappingOf, selectedMapping } from './store.js';
 import { unpack, spiralOffset } from './space.js';
 
 // Sizes are px at the zoom a point was added at: times its scale, they are world units.
@@ -18,6 +18,7 @@ const torn = signal(null); // { id, x, y }: pulled off its line, removed on rele
 const linking = signal(null); // { from, x, y }
 
 const at = (p) => (torn.value?.id === p.id ? torn.value : placeOf(p));
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const near = (p, q, r) => !!q && Math.hypot(p.x - q.x, p.y - q.y) <= r;
 const pointAt = (p) => layers.value.findLast((q) => near(p, at(q), Math.max(RADIUS[q.kind], 12) * scaleOf(q))) ?? null;
 const box = (p) => {
@@ -25,7 +26,7 @@ const box = (p) => {
   return c ? { x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r } : null;
 };
 export const bounds = () => points.value.map(box).filter(Boolean);
-/** Where a point is that is named by its id, as 'active' or 'selected', or by its kind (the frontmost one). */
+/** Where a point is that is named by its id, as 'active' or 'selected' (of several, the last one), or by its kind (the frontmost one). */
 export const locate = (what) => box(pointById({ active: active.value, selected: selected.value }[what] ?? what) ?? layers.value.findLast((p) => p.kind === what));
 
 /** On the overview: the same circles, small, but never too small to see. */
@@ -39,7 +40,7 @@ export function drawMap(ctx, { X, Y }) {
   }
 }
 
-// ---- handles, under the selected point -------------------------------------------------------
+// ---- handles, under the selected point, if it is the only one -------------------------------------------------------
 
 const removeHandle = { sign: '×', press: (p) => (removePoint(p.id), {}) };
 const rerollHandle = { sign: '🎲', press: (p) => (reroll(p.id), {}) };
@@ -70,7 +71,7 @@ function linkTarget(from, p) {
 }
 
 function handles() {
-  const p = pointById(selected.value), c = p && !torn.value && at(p);
+  const ids = selection.value, p = ids.length === 1 ? pointById(ids[0]) : null, c = p && !torn.value && at(p);
   if (!c) return [];
   const list = [isLine(p) ? pinHandle : linkHandle, ...(canReroll(p) ? [rerollHandle] : []), removeHandle];
   const s = scaleOf(p);
@@ -105,9 +106,11 @@ const labelAt = (p) => labels().findLast((l) => Math.abs(p.x - l.x) <= (l.w / 2)
 
 // ---- presses ---------------------------------------------------------------------------------
 
-function slide(p, to) {
+/** Slides a place on a line that was at `p` when the drag began; pulled too far off, it comes loose. */
+function slide(p, x, y) {
+  const c = placeOf(p), to = c && { x: c.x + x, y: c.y + y };
+  if (!c) return;
   const a = pointById(p.a), b = pointById(p.b);
-  if (!a || !b) return;
   const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
   if (!d2) return; // its ends are on top of each other
   const t = ((to.x - a.x) * dx + (to.y - a.y) * dy) / d2;
@@ -118,7 +121,7 @@ function slide(p, to) {
 
 export function onPointerDown(p, e) {
   if (e.button !== 0) return;
-  const handle = handleAt(p);
+  const handle = !e.altKey && !e.shiftKey && handleAt(p);
   if (handle) return handle.press(handle.of, p);
   const label = labelAt(p);
   if (label) {
@@ -127,28 +130,105 @@ export function onPointerDown(p, e) {
     return {};
   }
   const q = pointAt(p);
-  goTo(q?.id ?? null);
-  if (!q) return;
-  const c = placeOf(q), was = isLine(q) ? { t: q.t } : c;
-  let dragging = false;
+  return q && dragPoints(q, p, e); // on nothing, the canvas deselects
+}
+
+/**
+ * Selecting, moving and copying, as with clips. A plain press also goes to the point, but one of several only when it is
+ * released without a drag: selecting, arranging and copying don't change what is heard. `joined`: the press was on something
+ * else that is selected along with these.
+ */
+function dragPoints(q, p, e, joined = false) {
+  const was = selection.peek(), chosen = was.includes(q.id), adds = e.shiftKey && !e.altKey, goes = !e.shiftKey && !e.altKey && !joined;
+  // An unselected point is selected alone (Shift: too); a selected one keeps the others.
+  const ids = chosen ? [...was.filter((id) => id !== q.id), q.id] : adds ? [...was, q.id] : [q.id];
+  select(ids);
+  if (goes && ids.length === 1) enter(q.id);
+
+  const from = ids.map(pointById), places = from.every(isLine), el = e.target;
+  let last = p, moving = false, copies = null;
+  function put(list, dx, dy) {
+    torn.value = null;
+    if (list.length === 1 && places && !joined) slide(list[0], dx, dy);
+    else updatePoints(movedBy(list, dx, dy, { slide: places || !!copies }));
+  }
+  function dropCopies() {
+    if (!copies) return;
+    torn.value = null;
+    dropPoints(copies.map((c) => c.id));
+    copies = null;
+    select(ids);
+  }
+  // Also run when Shift or Alt changes mid-drag, so that they take effect at once.
+  function apply(mods) {
+    if (!moving && Math.hypot(last.sx - p.sx, last.sy - p.sy) < SLOP) return;
+    if (!moving) for (const type of ['keydown', 'keyup']) window.addEventListener(type, onModifier);
+    moving = true;
+    if (mods.altKey && !copies) {
+      put(from, 0, 0); // the originals go back, and copies move instead
+      copies = copyPoints(ids);
+    } else if (!mods.altKey) dropCopies();
+    let dx = last.x - p.x, dy = last.y - p.y;
+    if (mods.shiftKey && !places) Math.abs(dx) >= Math.abs(dy) ? (dy = 0) : (dx = 0);
+    put(copies ?? from, dx, dy);
+    el.style.cursor = copies ? 'copy' : 'grabbing';
+  }
+  const onModifier = (ev) => (ev.key === 'Shift' || ev.key === 'Alt') && !ev.repeat && apply(ev);
+  const done = () => {
+    for (const type of ['keydown', 'keyup']) window.removeEventListener(type, onModifier);
+    el.style.cursor = '';
+  };
   return {
-    move(m) {
-      dragging ||= Math.hypot(m.sx - p.sx, m.sy - p.sy) > SLOP;
-      if (!dragging) return;
-      const to = { x: c.x + m.x - p.x, y: c.y + m.y - p.y };
-      if (isLine(q)) slide(q, to);
-      else updatePoint(q.id, to);
-    },
+    together: chosen || adds,
+    move: (m, ev) => ((last = m), apply(ev)),
     up() {
-      if (torn.peek()) removePoint(q.id);
+      done();
+      if (torn.peek()) copies ? dropCopies() : removePoint(q.id);
       torn.value = null;
+      if (moving || joined) return;
+      if (chosen && adds) select(was.filter((id) => id !== q.id)); // Shift+click on a selected one
+      else if (goes) enter(q.id);
     },
+    // Another finger took over, or the canvas went away: as if it had not been dragged.
     cancel() {
+      done();
+      dropCopies();
+      if (moving) put(from, 0, 0);
       torn.value = null;
-      if (dragging) act('move point', () => updatePoint(q.id, was));
     },
   };
 }
+
+/** What the canvas needs for the marquee, for the keys, and to select points along with other things (app/canvas/items.js). */
+export const selecting = {
+  selection: () => selection.value,
+  select,
+  touching: (r) => points.value.filter((p) => {
+    const c = placeOf(p);
+    return c && near({ x: clamp(c.x, r.x, r.x + r.w), y: clamp(c.y, r.y, r.y + r.h) }, c, radiusOf(p));
+  }).map((p) => p.id),
+  dragSelection(p, e) {
+    const q = pointById(selection.peek().at(-1));
+    return q && dragPoints(q, p, e, true);
+  },
+  removeSelection: () => removePoints(selection.peek()),
+  /** The copies come right after, as those of clips do. */
+  duplicateSelection(by) {
+    const boxes = selection.peek().map((id) => box(pointById(id))).filter(Boolean);
+    if (!boxes.length) return;
+    const dx = by || Math.max(...boxes.map((b) => b.x + b.w)) - Math.min(...boxes.map((b) => b.x));
+    act('duplicate points', () => {
+      const copies = copyPoints(selection.peek()), ids = new Set(copies.map((c) => c.id)), patches = movedBy(copies, dx, 0);
+      // A second place on the same line goes next to the first, whichever way the line runs.
+      for (const c of copies) {
+        if (!isLine(c) || ids.has(c.a) || ids.has(c.b)) continue;
+        const a = placeOf(pointById(c.a)), b = placeOf(pointById(c.b)), length = a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
+        if (length) patches[c.id] = { t: c.t + (2 * radiusOf(c)) / length };
+      }
+      updatePoints(patches);
+    });
+  },
+};
 export const cursor = (p) => {
   const h = handleAt(p);
   if (h) return h.sign === linkHandle.sign ? 'crosshair' : 'pointer';
@@ -157,9 +237,11 @@ export const cursor = (p) => {
 
 export function hint() {
   if (mappingOf(selectedMapping.value)) return 'Backspace: remove the mapping';
-  const p = pointById(selected.value);
-  if (!p) return null;
-  return [isLine(p) && 'Drag: slide, also past the ends · Pull away: remove', canReroll(p) && 'Enter: new random', 'Backspace: remove', 'Esc: leave the point'].filter(Boolean).join(' · ');
+  const ids = selection.value, p = pointById(ids.at(-1));
+  if (!p) return points.value.length > 0 && 'Alt+drag: marquee (+Shift: add)';
+  const COPY = ['Alt+drag: copy', '⌘/Ctrl+D: duplicate'];
+  if (ids.length > 1) return [`${ids.length} points`, 'Drag: move', ...COPY, ids.some((id) => canReroll(pointById(id))) && 'Enter: new random', 'Backspace: remove'].filter(Boolean).join(' · ');
+  return [isLine(p) && 'Drag: slide, also past the ends · Pull away: remove', ...COPY, canReroll(p) && 'Enter: new random', 'Backspace: remove', 'Esc: leave the point'].filter(Boolean).join(' · ');
 }
 
 // ---- drawing ---------------------------------------------------------------------------------
@@ -249,6 +331,12 @@ function drawPoint(ctx, p) {
   ctx.save();
   ctx.translate(c.x, c.y);
   ctx.scale(scaleOf(p), scaleOf(p));
+  if (selection.value.length > 1 && selection.value.includes(p.id)) {
+    ctx.strokeStyle = getComputedStyle(ctx.canvas).getPropertyValue('--canvas-select').trim() || '#4c8dff';
+    ctx.lineWidth = 2;
+    circle(ctx, 0, 0, RADIUS[p.kind] + 7); // outside the one that shows where you are
+    ctx.stroke();
+  }
   // Of another width than the model takes, or on a line between two widths: nothing to hear here.
   if (hasVector(p) && vectorOf(p)?.length !== dims.value) ctx.globalAlpha = 0.35;
   drawNode(ctx, p);

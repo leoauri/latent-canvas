@@ -108,8 +108,8 @@ function drawCut(ctx, { c, index }, v) {
   }
 }
 
-/** `hover`: a clip's id or null; `cut`: { c, index } or null; `marquee`: { x, y, w, h } (world) or null. */
-export function drawClips(ctx, v, { w, h }, { hover, marquee, cut }) {
+/** `hover`: a clip's id or null; `cut`: { c, index } or null. */
+export function drawClips(ctx, v, { w, h }, { hover, cut }) {
   const accent = getComputedStyle(ctx.canvas).getPropertyValue('--canvas-select').trim() || '#4c8dff';
   const chosen = new Set(selection.value), outlined = [], handled = [];
   for (const c of clips.value) {
@@ -141,16 +141,6 @@ export function drawClips(ctx, v, { w, h }, { hover, marquee, cut }) {
   ctx.globalAlpha = 1;
   for (const [c, b] of handled) drawHandles(ctx, c, b);
   if (cut) drawCut(ctx, cut, v);
-  if (marquee) {
-    const box = [(marquee.x - v.x) * v.zoom, (marquee.y - v.y) * v.zoom, marquee.w * v.zoom, marquee.h * v.zoom];
-    ctx.fillStyle = ctx.strokeStyle = accent;
-    ctx.globalAlpha = 0.08;
-    ctx.fillRect(...box);
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([4, 3]);
-    ctx.strokeRect(...box);
-  }
 }
 
 export function drawMap(ctx, { X, Y }) {

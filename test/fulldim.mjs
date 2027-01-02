@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The fulldim module in real browsers: adding points, going to them, sliding, linking, pinning and removing with a
-// mouse, the width of a made-up model, shortcuts next to those of the timeline, and sharing with a peer.
+// mouse, selecting several and copying them, also together with clips, the width of a made-up model, shortcuts next to those of the timeline, and sharing with a peer.
 //
 //   npm test, or on its own: node test/fulldim.mjs        (its own rig on port 5337)
 import { execFile } from 'node:child_process';
@@ -23,9 +23,12 @@ const PRELUDE = `
   const until = async (fn, ms = 10000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) { const v = await fn(); if (v) return v; } throw new Error('timed out: ' + fn); };
   const surface = document.querySelector('.canvas-surface');
   surface.setPointerCapture = () => {};
-  const pointer = (type, [x, y]) => surface.dispatchEvent(new PointerEvent('pointer' + type, { clientX: x, clientY: y, bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', button: 0 }));
+  const pointer = (type, [x, y], mods) => surface.dispatchEvent(new PointerEvent('pointer' + type, { clientX: x, clientY: y, bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', button: 0, ...mods }));
   const client = (x, y) => { const r = surface.getBoundingClientRect(), [sx, sy] = V.toScreen(x, y); return [r.left + sx, r.top + sy]; };
   const drag = (a, ...to) => { pointer('move', client(...a)); pointer('down', client(...a)); for (const b of to) pointer('move', client(...b)); pointer('up', client(...(to.at(-1) ?? a))); };
+  const dragWith = (mods, a, ...to) => { pointer('move', client(...a), mods); pointer('down', client(...a), mods); for (const b of to) pointer('move', client(...b), mods); pointer('up', client(...(to.at(-1) ?? a)), mods); };
+  const ALT = { altKey: true }, SHIFT = { shiftKey: true };
+  const send = (type, k, init) => { const e = new KeyboardEvent('key' + type, { key: k, bubbles: true, cancelable: true, ...init }); document.body.dispatchEvent(e); return e.defaultPrevented; };
   const key = (k) => { const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; };
   const picture = (kind) => {
     const button = document.querySelector('[data-fulldim-kind=' + kind + '] button'), r = button.getBoundingClientRect(), own = [r.x + 22, r.y + 22];
@@ -305,6 +308,144 @@ async function main() {
     F.removePoint(m.id);
     return r;`));
   step('mappings, and where things are');
+
+  await run('A', `await sleep(1600);`); // what follows is not one action with the edits before it
+  all('several points', await run('A', `
+    const r = {}, H = L('net/history.js'), was = F.points.value, view = V.view.value;
+    V.view.value = { x: 5000, y: 5000, zoom: 1 };
+    const at = (id) => xy(F.pointById(id)).map(Math.round).join(), sel = () => F.selection.value.join(), ids = (...list) => list.join();
+    const a = F.addPoint('random', { x: 5200, y: 5200 }).id, b = F.addPoint('random', { x: 5400, y: 5200 }).id, c = F.addPoint('random', { x: 5200, y: 5400 }).id, s = F.addPoint('spiral', { x: 5400, y: 5400 }).id;
+    const m = F.link(a, b).id;
+    F.updatePoint(m, { t: 0.5 });
+    F.goTo(c);
+    const heard = JSON.stringify(F.activeVector.value), same = () => F.active.value === c && JSON.stringify(F.activeVector.value) === heard;
+    const M = L('app/canvas/selection.js').marquee;
+    // The marquee: what it touches, also just the rim of
+    pointer('down', client(5100, 5100), ALT), pointer('move', client(5185, 5185), ALT);
+    r.corner = !F.selection.value.length && M.value.w === 85; // the corner is in the point's box, but not on the point
+    pointer('move', client(5189, 5189), ALT);
+    r.touched = sel() === a;
+    pointer('move', client(5385, 5230), ALT);
+    r.marquee = sel() === ids(a, b, m) && F.selected.value === m;
+    pointer('up', client(5385, 5230), ALT);
+    r.gone = M.value === null && sel() === ids(a, b, m);
+    dragWith(ALT, [5600, 5600], [5390, 5390]);
+    r.anew = sel() === s;
+    dragWith({ ...ALT, ...SHIFT }, [5100, 5100], [5250, 5250]);
+    r.adds = sel() === ids(s, a);
+    pointer('down', client(5600, 5600), ALT), pointer('move', client(5100, 5100), ALT), pointer('cancel', client(5100, 5100));
+    r.marqueeCancelled = sel() === ids(s, a) && M.value === null;
+    dragWith(SHIFT, [5400, 5200]);
+    r.shiftAdds = sel() === ids(s, a, b);
+    dragWith(SHIFT, [5400, 5400]);
+    r.shiftRemoves = sel() === ids(a, b);
+    r.stillThere = same();
+    // Moving: the place on the line follows, once
+    await sleep(1600);
+    let steps = H.entries.value.length;
+    dragWith(SHIFT, [5300, 5200]); // the place on the line as well
+    pointer('down', client(5200, 5200)), pointer('move', client(5230, 5210));
+    await sleep(60);
+    pointer('move', client(5250, 5230)), pointer('up', client(5250, 5230));
+    r.moved = at(a) === '5250,5230' && at(b) === '5450,5230' && at(m) === '5350,5230' && F.pointById(m).t === 0.5 && at(c) === '5200,5400';
+    r.keptGroup = F.selection.value.length === 3 && same();
+    await sleep(60);
+    r.moveOneStep = H.entries.value.length === steps + 1;
+    dragWith(SHIFT, [5250, 5230], [5300, 5240]);
+    r.axis = at(a) === '5300,5230' && at(b) === '5500,5230';
+    pointer('down', client(5300, 5230)), pointer('move', client(5350, 5280)), pointer('cancel', client(5350, 5280));
+    r.moveCancelled = at(a) === '5300,5230' && at(b) === '5500,5230';
+    // Alt+drag: copies, and the line between them
+    await sleep(1600);
+    steps = H.entries.value.length;
+    const n = F.points.value.length;
+    dragWith(ALT, [5500, 5230], [5500, 5300], [5500, 5330]);
+    const copies = F.selection.value.map(F.pointById), line = copies.find(F.isLine), ends = copies.filter((p) => !F.isLine(p));
+    r.copied = F.points.value.length === n + 3 && at(a) === '5300,5230' && ends.map((p) => at(p.id)).sort().join(' ') === '5300,5330 5500,5330';
+    r.joined = line.t === 0.5 && at(line.id) === '5400,5330' && [line.a, line.b].every((id) => ends.some((p) => p.id === id)) && F.pointById(m).a === a;
+    r.copyHeard = same();
+    await sleep(60);
+    r.copyOneStep = H.entries.value.length === steps + 1;
+    H.undoLast();
+    await until(() => F.points.value.length === n);
+    r.undoneSelection = !F.selection.value.length;
+    // Alt pressed, and let go, while the mouse rests
+    F.select([a, b]);
+    pointer('down', client(5300, 5230)), pointer('move', client(5300, 5330));
+    send('down', 'Alt', ALT);
+    r.altMidway = F.points.value.length === n + 3 && at(a) === '5300,5230' && at(F.selected.value) === '5300,5330' && surface.style.cursor === 'copy';
+    send('up', 'Alt');
+    r.altBack = F.points.value.length === n && at(a) === '5300,5330' && at(m) === '5400,5330' && sel() === ids(b, a);
+    send('down', 'Alt', ALT), pointer('cancel', client(5300, 5330));
+    r.altCancelled = F.points.value.length === n && at(a) === '5300,5230' && sel() === ids(b, a);
+    send('down', 'Alt', ALT);
+    r.over = F.points.value.length === n;
+    // One point alone, which wasn't selected
+    dragWith(ALT, [5200, 5400], [5200, 5500]);
+    r.single = F.points.value.length === n + 1 && at(c) === '5200,5400' && at(F.selected.value) === '5200,5500' && same();
+    F.removePoint(F.selected.value);
+    // A place on a line alone: a second one on it, unless it is pulled off
+    dragWith(ALT, [5400, 5230], [5450, 5230]);
+    const second = F.pointById(F.selected.value);
+    r.onSameLine = F.points.value.length === n + 1 && second.a === a && second.b === b && Math.abs(second.t - 0.75) < 1e-6 && F.pointById(m).t === 0.5;
+    F.removePoint(second.id);
+    dragWith(ALT, [5400, 5230], [5400, 5500]);
+    r.copyTornOff = F.points.value.length === n && F.pointById(m).t === 0.5 && sel() === m;
+    // ⌘D and Ctrl+D
+    F.select([a, b]);
+    r.ctrlD = send('down', 'd', { code: 'KeyD', ctrlKey: true }) && F.points.value.length === n + 3 && F.selection.value.map(at).sort().join(' ') === '5536,5230 5636,5230 5736,5230';
+    F.removePoints(F.selection.value);
+    F.select([m, a]);
+    r.cmdD = send('down', 'd', { code: 'KeyD', metaKey: true }) && F.points.value.length === n + 2 && F.pointById(F.selected.value).kind === 'random';
+    const half = F.points.value.findLast(F.isLine);
+    r.halfJoined = half.a === F.selected.value && half.b === b;
+    F.removePoints(F.selection.value);
+    r.shiftDIsNot = !send('down', 'D', { code: 'KeyD', ctrlKey: true, shiftKey: true });
+    F.select([m]), send('down', 'd', { code: 'KeyD', ctrlKey: true });
+    r.nextToIt = Math.abs(F.placeOf(F.pointById(F.selected.value)).x - 5418) < 0.01;
+    F.removePoint(F.selected.value);
+    r.copiesHeard = same();
+    // Enter, a click on one of several, and the hooks that other code uses
+    const vs = () => [a, b].map((id) => F.pointById(id).v).join(), before = vs(), freqs = F.pointById(s).freqs;
+    F.select([a, b, s]), key('Enter');
+    r.enter = vs() !== before && F.pointById(s).freqs !== freqs && same();
+    F.selected.value = b;
+    r.writtenAlone = sel() === b;
+    F.select([a, b]), F.enter(s), F.enter(c);
+    r.enterKeeps = sel() === ids(a, b) && same();
+    r.locate = L('app/canvas/items.js').canvasItems().find((i) => i.id === 'fulldim').locate('selected').x === 5500 - 18;
+    F.select([a, b]), drag([5500, 5230]);
+    r.clickGoes = F.active.value === b && F.selection.value.length === 2;
+    F.active.value = c;
+    // Deleting: lines go with their ends, in one step
+    await sleep(60);
+    F.select([a, s]), steps = H.entries.value.length;
+    r.deleted = key('Backspace') && !F.selection.value.length && F.points.value.length === n - 3 && !F.pointById(m) && same();
+    r.deleteOneStep = H.entries.value.length === steps + 1;
+    H.undoLast();
+    await until(() => [a, s, m].every((id) => F.pointById(id)));
+    F.select([a, b]), drag([5800, 5600]);
+    r.emptyDeselects = !F.selection.value.length && same();
+    V.view.value = { x: 5000, y: 5000, zoom: 0.5 };
+    F.updatePoint(a, { scale: 3 });
+    dragWith(ALT, [5300, 5150], [5310, 5178]);
+    r.scaled = sel() === a;
+    F.updatePoint(a, { scale: 1 });
+    V.view.value = { x: 5000, y: 5000, zoom: 1 };
+    const d = F.addPoint('unexplored', { x: 5350, y: 5480 }).id;
+    F.goTo(c);
+    pointer('down', client(5150, 5120), ALT), pointer('move', client(5480, 5440), ALT);
+    await sleep(100);
+    const [px, py] = client(5480, 5300), box = surface.getBoundingClientRect(), dpr = surface.width / box.width, row = surface.getContext('2d').getImageData(Math.round((px - box.left - 3) * dpr), Math.round((py - box.top) * dpr), Math.round(6 * dpr), Math.round(10 * dpr)).data;
+    // Its inside, faint, and its edge
+    r.drawn = [[10, 60], [100, 256]].every(([lo, hi]) => row.some((v, i) => i % 4 === 3 && v > lo && v < hi));
+    r.still = M.value?.w === 330;
+    return r;`));
+  console.log(await rig('A', 'screenshot'));
+  await run('A', `pointer('up', client(5480, 5440), ALT); await sleep(100);`);
+  console.log(await rig('A', 'screenshot'));
+  await run('A', `F.removePoints(F.points.value.filter((p) => p.x > 5000).map((p) => p.id)); F.goTo(null); V.view.value = { x: 0, y: 0, zoom: 1 };`);
+  step('several points: marquee, moved, copied, duplicated and deleted');
   await run('A', `F.goTo(of('random').id), F.press('cc:1:41', { label: 'play' }); F.link(of('origin').id, of('unexplored').id); L('ui/windows.js').toggleWindow('fulldim', {}, { rect: { w: 320, h: 520 } }); await sleep(100); const p = picture('spiral'); p.press('down'), p.press('move', [p.button.getBoundingClientRect().x - 60, 250]); await sleep(150);`);
   console.log(await rig('A', 'screenshot'));
   await run('A', `key('Escape'); F.removePoint(of('mix').id); L('ui/windows.js').closeWindow(L('ui/windows.js').findWindow('fulldim').id);`);
@@ -339,6 +480,71 @@ async function main() {
     r.nowTheClip = C.clips.value.length === 0;
     return r;`));
   step('Backspace removes the point or the clip, not both');
+
+  // The same with the modules added the other way round, in a session of its own
+  await open('C');
+  await run('C', `${add('clips')}`);
+  await run('C', `${add('fulldim')}`);
+  for (const tab of ['A', 'C']) {
+    all(`selected together with clips, in ${tab}`, await run(tab, `
+      const C = L('modules/clips/store.js'), T = L('modules/timeline/transport.js'), H = L('net/history.js'), r = {};
+      V.view.value = { x: 5000, y: 5000, zoom: 1 };
+      const clip = (t, y) => C.addClip({ t, y, h: 20, rate: 20, dim: 2, data: new Float32Array(40).fill(0.5) }).id; // 100 px
+      const c = clip(52, 5300), far = clip(56, 5300), a = F.addPoint('random', { x: 5250, y: 5200 }).id, b = F.addPoint('random', { x: 5400, y: 5200 }).id, e = F.addPoint('random', { x: 5700, y: 5500 }).id;
+      await until(() => H.entries.value.length && C.clips.value.length);
+      const clipAt = (id) => { const x = C.clipById(id); return Math.round(x.t * 100) + ',' + Math.round(x.y); }, at = (id) => xy(F.pointById(id)).map(Math.round).join();
+      F.goTo(e), T.seek(1);
+      const both = () => C.selection.value.length === 1 && F.selection.value.length === 2, same = () => F.active.value === e && T.cue.value === 1;
+      dragWith(ALT, [5100, 5100], [5450, 5350]);
+      r.marquee = both() && C.selection.value[0] === c && same();
+      drag([5250, 5310], [5250, 5360]);
+      r.byTheClip = clipAt(c) === '5200,5350' && at(a) === '5250,5250' && at(b) === '5400,5250' && clipAt(far) === '5600,5300' && both() && same();
+      await sleep(1600);
+      let steps = H.entries.value.length;
+      drag([5250, 5250], [5260, 5200]);
+      r.byAPoint = clipAt(c) === '5210,5300' && at(a) === '5260,5200' && at(b) === '5410,5200' && both() && same();
+      await sleep(60);
+      r.moveOneStep = H.entries.value.length === steps + 1;
+      const n = F.points.value.length, k = C.clips.value.length;
+      pointer('down', client(5260, 5200)), pointer('move', client(5260, 5300)), send('down', 'Alt', ALT);
+      r.altMidway = F.points.value.length === n + 2 && C.clips.value.length === k + 1 && clipAt(c) === '5210,5300' && at(a) === '5260,5200';
+      send('up', 'Alt');
+      r.altBack = F.points.value.length === n && C.clips.value.length === k && clipAt(c) === '5210,5400' && at(a) === '5260,5300';
+      pointer('cancel', client(5260, 5300));
+      r.cancelled = clipAt(c) === '5210,5300' && at(a) === '5260,5200' && both();
+      // Duplicated and deleted, one step each
+      await sleep(60);
+      steps = H.entries.value.length;
+      r.duplicated = send('down', 'd', { code: 'KeyD', ctrlKey: true }) && F.points.value.length === n + 2 && C.clips.value.length === k + 1 && both() && same();
+      r.sameDistance = clipAt(C.selection.value[0]) === '5428,5300' && F.selection.value.map(at).sort().join(' ') === '5478,5200 5628,5200'; // from 5210 to 5428
+      r.deleted = key('Delete') && F.points.value.length === n && C.clips.value.length === k && !F.selection.value.length && !C.selection.value.length;
+      r.oneStepEach = H.entries.value.length === steps + 2;
+      H.undoLast();
+      await until(() => F.points.value.length === n + 2 && C.clips.value.length === k + 1);
+      // Shift adds across them, a plain press on one leaves the other out
+      drag([5650, 5310]);
+      r.clipAlone = C.selection.value.join() === far && !F.selection.value.length;
+      dragWith(SHIFT, [5260, 5200]);
+      r.shift = C.selection.value.join() === far && F.selection.value.join() === a && same();
+      dragWith(SHIFT, [5650, 5310]);
+      r.shiftOff = !C.selection.value.length && F.selection.value.join() === a;
+      dragWith(SHIFT, [5650, 5310]), drag([5700, 5500]);
+      r.pointAlone = !C.selection.value.length && F.selection.value.join() === e;
+      // Going to a point from elsewhere while a clip is selected: that is not selecting both
+      drag([5650, 5310]), F.goTo(e);
+      const points = F.points.value.length, clips = C.clips.value.length;
+      key('Backspace');
+      r.onlyThePoint = F.points.value.length === points - 1 && C.clips.value.length === clips && C.selection.value.join() === far;
+      drag([5900, 5800]);
+      r.empty = !C.selection.value.length && T.cue.value === 59;
+      dragWith(ALT, [5150, 5150], [5450, 5350]);
+      await sleep(100);
+      r.hint = /Alt\\+drag: copy/.test(document.querySelector('.canvas-hud').textContent) && document.querySelector('.canvas-hud').textContent.split('Alt+drag: copy').length === 2;
+      return r;`));
+    console.log(await rig(tab, 'screenshot'));
+  }
+  await noErrors('C');
+  step('a marquee, drags and keys for points and clips together, in either load order');
   await noErrors('A');
   await noErrors('B');
 }

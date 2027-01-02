@@ -49,6 +49,7 @@ Prefer the places made for it, so that modules don't conflict with each other or
 | to add | use |
 | --- | --- |
 | something on the canvas: drawing, HTML, presses, drops, the overview, what guides can point at (`locate`) | `addCanvasItem` (`app/canvas/items.js`) |
+| things on the canvas that can be selected, moved, copied and deleted along with those of other modules | `selection`, `select`, `touching`, … of a canvas item (`app/canvas/items.js`) |
 | a button in the bottom row | `addPill` (`ui/pills.jsx`) |
 | a floating window | `registerWindowKind` (`ui/FloatingWindow.jsx`) |
 | state everyone in the session has | `shared`, `act` (`net/shared.js`) |

@@ -6,13 +6,12 @@ import { act } from '../../net/shared.js';
 import * as presence from '../../net/presence.js';
 import { registerExtension } from '../../chat/extensions.js';
 import { timeToX, xToTime } from '../timeline/axis.js';
-import { isTyping } from '../timeline/typing.js';
 import { clips, selection, duration, clipById, addClip, removeClips, duplicateClips, heightOf, newHeight } from './store.js';
 import { drawClips, drawMap, boxOf } from './draw.js';
 import { splitting, muting, cut } from './tools.js';
 import { stretchHint, stretchEntry } from './stretch.js';
 import { addClipMenuEntry } from './menu.jsx';
-import { hover, marquee, cursor, onPointerDown } from './gestures.js';
+import { hover, cursor, onPointerDown, dragSelection } from './gestures.js';
 import { isLatents, readLatents } from './assets.js';
 import './playback.js';
 import '../../net/net.css';
@@ -63,17 +62,15 @@ const DeletePill = () => {
   return n > 0 && <button class="net-pill touch-only clips-delete" onClick={deleteSelected}>Delete {n}</button>;
 };
 
-function onKey(e) {
-  if (!selection.peek().some(clipById) || isTyping(e.target)) return;
-  if (e.key === 'Delete' || e.key === 'Backspace') {
-    e.preventDefault();
-    deleteSelected();
-  } else if (e.code === 'KeyD' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
-    e.preventDefault(); // not the browser's bookmark
-    act('duplicate clips', () => duplicateClips(selection.peek()));
-  }
-}
-window.addEventListener('keydown', onKey);
+/** What the canvas needs for the marquee, for the keys, and to select clips along with other things (app/canvas/items.js). */
+const selecting = {
+  selection: () => selection.value.filter(clipById),
+  select: (ids) => void (selection.value = ids),
+  touching: (r) => clips.value.map((c) => [c.id, rectOf(c)]).filter(([, b]) => b.x <= r.x + r.w && b.x + b.w >= r.x && b.y <= r.y + r.h && b.y + b.h >= r.y).map(([id]) => id),
+  dragSelection,
+  removeSelection: deleteSelected,
+  duplicateSelection: (dx) => act('duplicate clips', () => duplicateClips(selection.peek(), dx && xToTime(dx))),
+};
 
 const PROMPT = `# Clips (module clips)
 Clips of latent vectors on the timeline, shared with everyone in the session.
@@ -85,13 +82,10 @@ Clips of latent vectors on the timeline, shared with everyone in the session.
 - Make clips from audio with renderOffline(<encoder id>, samples), which gives { data, dim, rate }.`;
 
 const offs = [
-  addCanvasItem('clips', { draw: (ctx, v, size) => drawClips(ctx, v, size, { hover: hover.value, marquee: marquee.value, cut: cut() }), drawMap, bounds: () => clips.value.map(rectOf), locate, Overlay: PeerSelections, cursor, onPointerDown, onDrop, hint }),
+  addCanvasItem('clips', { draw: (ctx, v, size) => drawClips(ctx, v, size, { hover: hover.value, cut: cut() }), drawMap, bounds: () => clips.value.map(rectOf), locate, Overlay: PeerSelections, cursor, onPointerDown, onDrop, hint, ...selecting }),
   addPill('clips.delete', { Pill: DeletePill, order: -15 }),
   addClipMenuEntry('stretch', stretchEntry),
   presence.publish('clips.selection', selection),
   registerExtension('clips', { prompt: (scope) => (scope?.startsWith('automerge') ? null : PROMPT) }),
 ];
-export function dispose() {
-  offs.forEach((off) => off());
-  window.removeEventListener('keydown', onKey);
-}
+export const dispose = () => offs.forEach((off) => off());

@@ -2,7 +2,7 @@
 
 Sequences of latent vectors on the timeline, shared with the session. Click to select (Shift adds), drag to move
 (Shift keeps to one axis), drag an edge to trim, Alt+drag to copy, Alt+drag on empty canvas for a marquee, Ctrl/⌘+D to duplicate, Delete
-to remove. While S is held the cursor is a knife that splits the clip it clicks, between two vectors; while M is held a click
+to remove. Things of other modules that the marquee touches (points of fulldim) are selected, moved, copied and removed along with them. While S is held the cursor is a knife that splits the clip it clicks, between two vectors; while M is held a click
 mutes a clip (greyed out, sends nothing) or unmutes it. Latent files (`clip ….f32`) dragged from the Assets window become clips, also ones from sessions made
 before modules, as long as that session is still on this machine.
 
