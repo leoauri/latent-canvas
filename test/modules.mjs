@@ -110,6 +110,19 @@ async function agentAndPeer() {
   if (added.before || !added.pill || added.modules.join() !== 'shapes,caption') fail('added', added);
   step('add_module brought a module and what it requires');
 
+  const lost = await run('A', `
+    const S = L('net/shared.js'), sig = __redaw.runtime.persist('test.lost', []), before = S.stats.dropped;
+    const off = S.shared('test.lost', sig, { kind: 'list' });
+    const binding = S.stats.dropped - before;
+    sig.value = [{ id: 'x' }]; // the document has no such key yet: it is attached to only a moment later
+    const edit = S.stats.dropped - before;
+    await new Promise((r) => setTimeout(r, 100));
+    off();
+    return { binding, edit };`);
+  if (/WARNING/.test(added.applied) || lost.binding !== 0) fail('binding shared state is not an edit that was lost', { applied: added.applied, lost });
+  if (lost.edit !== 1) fail('an edit before the document is attached is reported', lost);
+  step('only edits that were lost are reported as lost');
+
   const renamed = await run('A', `
     await tool('str_replace_based_edit_tool', { command: 'create', path: 'app/Other.js', file_text: 'export const Caption = 1;\\n' });
     await tool('apply_changes', { label: 'other' });

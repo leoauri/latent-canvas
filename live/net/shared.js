@@ -125,7 +125,10 @@ export function shared(key, sig, opts = {}) {
   };
   bindings.get(key)?.unbind();
   bindings.set(key, b);
+  let first = true;
   const offSig = sig.subscribe((v) => {
+    // Called at once with the value there is: nothing was edited (every reload of a module binds again).
+    if (first) return void (first = false);
     if (b.local.size && b.attachedTo && b.localsLoaded && Array.isArray(v)) saveLocals(b, v);
     // Our own write from the document isn't an edit. `applying` alone can't tell: a write made
     // inside an effect (attach runs in handle.subscribe) notifies only after the effect, when
