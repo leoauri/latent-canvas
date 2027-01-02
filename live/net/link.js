@@ -10,7 +10,12 @@
 
 /** @typedef {{ doc: string, room: string, signal: string }} JoinLink */
 
-const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64url = (buf) => {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
 
 /** A fresh room secret. */
 export const newRoomSecret = () => b64url(crypto.getRandomValues(new Uint8Array(16)));

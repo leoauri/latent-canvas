@@ -271,3 +271,40 @@ test('env files read as systemd reads them: a link keeps its fragment', () => {
   const env = parseEnvFile('# a comment\nPEER_LINK=https://x/#doc=1&room=2\nQUOTED="a #b"\n\n#OFF=1\nPEER_PORT=5181\n');
   assert.deepEqual(env, { PEER_LINK: 'https://x/#doc=1&room=2', QUOTED: 'a #b', PEER_PORT: '5181' });
 });
+
+test('an owner list reply with many sessions does not crash (sealed payload past the spread limit)', async () => {
+  // The sealed reply must travel through b64url, whose old single-spread form threw RangeError
+  // above ~125 KB. Seed enough paused sessions that the owner's list reply clears that bar (and
+  // stays under the signaling server's 256 KiB maxPayload), then confirm it is answered.
+  await keeper.listen();
+  const owner = await page(keeper.invite('owner', { owner: true }));
+  const now = Date.now();
+  for (let i = 0; i < 800; i++) {
+    keeper.state.sessions.push({
+      doc: `automerge:big${i}`,
+      room: 'roomsecret0123456789',
+      signal: url,
+      name: `Kept ${i}`,
+      by: [],
+      added: now,
+      awake: false,
+      paused: true,
+      woken: now,
+      lastPeer: now - i,
+      lastChange: 0,
+      synced: false,
+    });
+  }
+  keeper.save();
+  // Fail fast if the bug returns: without the fix the keeper throws inside seal()/b64url() and
+  // never publishes a reply, so the request would otherwise hang until the runner kills it.
+  const reply = await Promise.race([
+    owner.ask('list'),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('owner list never answered (large reply crashed seal/b64url)')), 10_000)),
+  ]);
+  assert.equal(reply.ok, true);
+  assert.equal(reply.result.sessions.length, 800, 'every session is returned to the owner');
+  assert.equal(reply.result.owner, true);
+  assert.ok(!keeper.state.sessions.some((s) => s.awake), 'no seeded session was started or watched');
+  assert.equal(started.length, 0, 'no fake peer was launched');
+});
