@@ -65,6 +65,12 @@ function sendAll(to) {
 
 const timers = new Set(); // { timer, last } per live binding
 
+/** Per key: stack of live bindings (newest last), so a hot reload or rollback doesn't clobber the
+ * surviving binding's state. The loader evaluates the new module instance before disposing the old
+ * one (finalize), and a rollback disposes the new one: unbinding the active binding re-publishes
+ * the one below instead of nulling the key. Mirrors live/net/shared.js (commit d57647e). */
+const stacks = new Map(); // key -> [{ t, sig, off }]
+
 function flushKey(key, t) {
   t.timer = 0;
   t.last = performance.now();
@@ -73,23 +79,50 @@ function flushKey(key, t) {
 
 /** Shares `sig`'s value with the room's peers under `key` while bound. */
 export function publish(key, sig) {
-  // Per binding: on re-render the old binding's cleanup can run after the new one started.
   const t = { timer: 0, last: 0 };
   timers.add(t);
+  const stack = stacks.get(key) ?? [];
+  stacks.set(key, stack);
+  const b = { t, sig };
+  stack.push(b);
   const off = effect(() => {
     const v = sig.value ?? null;
+    // Only the newest binding for this key writes and flushes: an older binding whose effect
+    // re-fires (same signal value) must not double-publish, and after a rollback it is the
+    // unbind (below) that re-publishes it, not the effect (the signal value hasn't changed).
+    if (stacks.get(key)?.at(-1) !== b) return;
     mine.set(key, v);
     if (t.timer) return;
     const wait = THROTTLE_MS - (performance.now() - t.last);
     if (wait <= 0) flushKey(key, t);
     else t.timer = setTimeout(() => flushKey(key, t), wait);
   });
+  b.off = off;
   return () => {
     off();
     clearTimeout(t.timer);
     timers.delete(t);
-    mine.delete(key);
-    room.broadcast({ ...header(), state: { [key]: null } });
+    const list = stacks.get(key);
+    if (!list) return;
+    const i = list.indexOf(b);
+    if (i === -1) return;
+    list.splice(i, 1);
+    if (!list.length) {
+      // Last binding for this key: clear and tell peers.
+      stacks.delete(key);
+      mine.delete(key);
+      room.broadcast({ ...header(), state: { [key]: null } });
+    } else if (i === list.length) {
+      // This was the active binding; a surviving binding below takes over (rollback). Re-publish
+      // its current value — its effect won't re-fire on its own, since the signal hasn't changed.
+      const top = list[list.length - 1];
+      mine.set(key, top.sig.value ?? null);
+      if (top.t.timer) return;
+      const wait = THROTTLE_MS - (performance.now() - top.t.last);
+      if (wait <= 0) flushKey(key, top.t);
+      else top.t.timer = setTimeout(() => flushKey(key, top.t), wait);
+    }
+    // else: an older binding was unbound while a newer one owns the key; leave its state alone.
   };
 }
 
