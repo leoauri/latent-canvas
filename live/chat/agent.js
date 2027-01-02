@@ -18,14 +18,17 @@ export async function sendMessage(s, text) {
   dismissGuide(`chat:${s.id}`); // iterating on it: the agent attaches a fresh one
   // Stored with the message so the wire transcript stays byte-stable for prompt caching.
   const first = !s.messages.value.some((m) => m.role === 'user' && typeof m.content === 'string');
-  // Which session's code this turn runs on, and a note if that changed since the chat's last turn.
-  const where = whereNow();
-  const sessionNote = await sessionChangeNote(s, lastWhere(s), where).catch(() => null);
-  pushMessage(s, { role: 'user', content: text, session: where, ...(sessionNote && { sessionNote }), ...(first && { context: moduleMapOf(s) }) });
+  // Set the re-entry guard synchronously before any await: sessionChangeNote reads IndexedDB, and
+  // a second submit arriving during that macrotask gap would otherwise pass the guard above and
+  // start a second concurrent loop on the same session (clobbering running/controller in finally).
   const controller = new AbortController();
   s.controller.value = controller;
   s.running.value = true;
   try {
+    // Which session's code this turn runs on, and a note if that changed since the chat's last turn.
+    const where = whereNow();
+    const sessionNote = await sessionChangeNote(s, lastWhere(s), where).catch(() => null);
+    pushMessage(s, { role: 'user', content: text, session: where, ...(sessionNote && { sessionNote }), ...(first && { context: moduleMapOf(s) }) });
     await loop(s, endpoint(), controller.signal);
   } catch (err) {
     if (controller.signal.aborted) s.error.value = 'Stopped.';
