@@ -73,9 +73,10 @@ function MissingKind({ win }) {
  * Props: win; title (string or node); header (nodes between the title and the buttons); headerRows
  * (nodes after the buttons, e.g. full-width rows, shown expanded and collapsed alike); children
  * (body, only while expanded); class (added to "window"); noDrag (extra CSS selector of header parts
- * that neither drag nor collapse on double-click; form controls never do); closeTitle.
+ * that neither drag nor collapse on double-click; form controls never do); closeTitle; anything else
+ * (e.g. onDrop) goes to the window's element.
  */
-export function FloatingWindow({ win, title, header, headerRows, children, class: cls = '', noDrag, closeTitle = 'Close window' }) {
+export function FloatingWindow({ win, title, header, headerRows, children, class: cls = '', noDrag, closeTitle = 'Close window', ...rest }) {
   const collapsed = win.collapsed;
   const ref = useRef(null);
   // Re-armed on expand: the body is new then and gets its saved positions back.
@@ -94,6 +95,7 @@ export function FloatingWindow({ win, title, header, headerRows, children, class
   const passive = `button, select, input, textarea, a${noDrag ? `, ${noDrag}` : ''}`;
   return (
     <aside
+      {...rest}
       ref={ref}
       class={`window ${cls}${collapsed ? ' window-collapsed' : ''}`}
       style={style}

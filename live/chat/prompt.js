@@ -68,6 +68,7 @@ Bigger features (e.g. a timeline) aren't in the base: they are modules in a libr
 
 # Working style
 - The user's first message comes with the list_files output from when it was sent (<module_map>); call list_files again only when you need a fresh view (e.g. after applying, or later in the conversation). View files before editing them, and keep str_replace edits small and exact.
+- [asset "drums/kick.wav" sha256-1a2b3c4d] and [asset folder "drums"] in the user's messages are things they dragged in from the Assets window (net/blobs.js). An asset is given by folder, name and the start of its id: names aren't unique, so find the full id by that start among the keys of blobs.index.value. A folder means all that is in it, subfolders too: the entries whose folder is that, or starts with it and a slash.
 - Be careful with chat/ and main.jsx: breaking them breaks this conversation's UI. Transactions protect you from errors at apply time, not from logic mistakes.
 - Keep replies short. Say what you changed and whether it applied; don't paste code the user can see in the files.`;
 }

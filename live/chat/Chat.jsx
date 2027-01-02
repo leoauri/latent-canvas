@@ -23,6 +23,7 @@ import { pageUsage, addUsage, rateLimit, CACHE_TTLS } from './llm.js';
 import { approve, discardBundle, pendingBundle, pendingWhere, showApprovalGuide, showingGuideOf } from './tools.js';
 import { requestTrial } from '../net/trials.js';
 import { dismissGuide } from '../ui/guide/guide.js';
+import { isReferenceDrag, referenceOf } from '../app/assetDrag.js';
 // Loaded with the chat so other modules (e.g. a Changes window) can hand tasks to the agent.
 export { startAgentTask } from './tasks.js';
 import { scopeLabel } from './extensions.js';
@@ -84,6 +85,25 @@ function ChatWindow({ win }) {
     el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   };
 
+  // An asset or folder dragged here from the Assets window is referred to in the composer.
+  const dropping = useSignal(false);
+  const onDragOver = (e) => {
+    if (!isReferenceDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    dropping.value = true;
+  };
+  const onDrop = (e) => {
+    dropping.value = false;
+    if (!isReferenceDrag(e)) return;
+    e.preventDefault();
+    const ref = referenceOf(e.dataTransfer);
+    if (!ref) return;
+    showWindow(win.id);
+    // A collapsed window has its composer only after the expanded one has rendered.
+    requestAnimationFrame(() => insertText(composerOf(win.id), ref));
+  };
+
   // tool_use id -> tool_result block, so results render inside their call.
   const results = new Map();
   for (const m of messages)
@@ -93,7 +113,10 @@ function ChatWindow({ win }) {
   return (
     <FloatingWindow
       win={win}
-      class="chat"
+      class={`chat${dropping.value ? ' chat-drop' : ''}`}
+      onDragOver={onDragOver}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && (dropping.value = false)}
+      onDrop={onDrop}
       title="Agent"
       header={<HeaderStatus s={s} />}
       headerRows={<HeaderRows win={win} s={s} />}
@@ -161,6 +184,17 @@ function Connectors() {
 }
 
 const composerOf = (windowId) => document.querySelector(`[data-window="${windowId}"] .chat-composer textarea`);
+
+/** Puts text at the composer's caret (after a selection, not over it), with spaces around it, and the caret after it. */
+function insertText(el, text) {
+  if (!el) return;
+  const at = el.selectionEnd;
+  const before = /\S$/.test(el.value.slice(0, at)) ? ' ' : '';
+  const after = /^\s/.test(el.value.slice(at)) ? '' : ' ';
+  el.setRangeText(before + text + after, at, at, 'end');
+  el.dispatchEvent(new Event('input', { bubbles: true })); // the draft is saved as if it were typed
+  el.focus();
+}
 
 // Alt+W (close the focused window) is the window system's, in ../ui/FloatingWindow.jsx.
 function onGlobalKey(e) {
@@ -258,6 +292,31 @@ function Usage({ s }) {
   );
 }
 
+/** A row that scrolls sideways when the window is too narrow for it; faded at the edges where there is more. */
+function ScrollRow({ children }) {
+  const ref = useRef(null);
+  const mark = () => {
+    const el = ref.current;
+    el.classList.toggle('chat-more-left', el.scrollLeft > 1);
+    el.classList.toggle('chat-more-right', el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
+  };
+  useLayoutEffect(() => {
+    const sizes = new ResizeObserver(mark);
+    for (const el of [ref.current, ...ref.current.children]) sizes.observe(el);
+    return () => sizes.disconnect();
+  }, []);
+  // A plain mouse wheel only turns vertically. Nothing is left to the browser: no zoom, no swipe back at the ends.
+  const onWheel = (e) => {
+    e.preventDefault();
+    if (!e.ctrlKey) ref.current.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  };
+  return (
+    <div class="chat-header-row" ref={ref} onScroll={mark} onWheel={onWheel}>
+      {children}
+    </div>
+  );
+}
+
 // Mounted while collapsed too, so the Settings/History toggles survive collapsing.
 function HeaderRows({ win, s }) {
   const showSettings = useSignal(false);
@@ -267,7 +326,7 @@ function HeaderRows({ win, s }) {
   return (
     <>
       {!collapsed && (
-        <div class="chat-header-row">
+        <ScrollRow>
           <span class="chat-model">
             {chat.model.value || env.model}
             <Usage s={s} />
@@ -303,7 +362,7 @@ function HeaderRows({ win, s }) {
           <button onClick={() => newChatIn(win.id)} title="Start a new conversation in this window">
             New
           </button>
-        </div>
+        </ScrollRow>
       )}
       {!collapsed && showHistory.value && <History win={win} scope={scope} onClose={() => (showHistory.value = false)} />}
       {!collapsed && showSettings.value && (

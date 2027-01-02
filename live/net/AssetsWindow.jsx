@@ -9,7 +9,7 @@ import * as blobs from './blobs.js';
 import * as session from './session.js';
 import * as history from './history.js';
 import { repo } from './docs.js';
-import { startAssetDrag, prepareAssetDrag, isAssetDrag, readDrop } from '../app/assetDrag.js';
+import { startAssetDrag, startFolderDrag, prepareAssetDrag, isAssetDrag, readDrop } from '../app/assetDrag.js';
 import './net.css';
 
 const HASH_RE = /^sha256-[0-9a-f]{64}$/;
@@ -369,7 +369,7 @@ function AssetsBody() {
 function Folder({ folder, files, open, row }) {
   return (
     <li class="net-asset-folder">
-      <button aria-expanded={open} onClick={() => (closed.value = { ...closed.value, [folder]: open })} title={folder}>
+      <button aria-expanded={open} onClick={() => (closed.value = { ...closed.value, [folder]: open })} draggable onDragStart={(ev) => startFolderDrag(ev, folder)} title={`${folder}\nDrag it onto an agent window to refer to it`}>
         <span>{open ? '▾' : '▸'}</span>
         <span class="net-grow">{folder}</span>
         <span class="net-muted">
@@ -389,7 +389,7 @@ function AssetRow({ hash, e, t, places, inHistory, sessions, model, onRemove, ru
     <li
       class={`net-asset${complete ? ' net-asset-draggable' : ''}`}
       draggable={complete}
-      title={complete ? 'Drag it onto the canvas, or onto your desktop to save it' : undefined}
+      title={complete ? 'Drag it onto the canvas, onto an agent window to refer to it, or onto your desktop to save it' : undefined}
       onPointerEnter={() => complete && prepareAssetDrag(hash)}
       onPointerDown={() => complete && prepareAssetDrag(hash)}
       onDragStart={(ev) => startAssetDrag(ev, hash)}

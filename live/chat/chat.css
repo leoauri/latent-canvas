@@ -58,7 +58,26 @@
 @keyframes summon-glow {
   50% { box-shadow: 0 0 7px rgb(192 132 252 / 0.85), -1px -1px 6px rgb(250 204 21 / 0.45); }
 }
-.chat-header-row { flex-basis: 100%; display: flex; gap: 6px; align-items: center; cursor: default; }
+.chat-header-row {
+  --fade-left: 0px;
+  --fade-right: 0px;
+  flex-basis: 100%;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: default;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  /* Room for focus rings, which would be cut off */
+  margin: -3px;
+  padding: 3px;
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+}
+.chat-more-left { --fade-left: 28px; }
+.chat-more-right { --fade-right: 28px; }
+/* Touch scrolls by the controls; the rest of the row drags the window. */
+.chat-header-row > button, .chat-header-row > select { flex: none; touch-action: pan-x; }
 .chat-model { color: var(--muted); font-size: 11px; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-usage { opacity: 0.8; }
 .chat-settings { flex-basis: 100%; }
@@ -134,6 +153,17 @@
 .blk-tool pre { max-height: 300px; overflow: auto; }
 .blk-note { color: var(--muted); font-size: 11px; }
 
+/* While an asset or folder is dragged over the window */
+.chat-drop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border: 2px dashed var(--ok);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  pointer-events: none;
+}
 .chat-composer { display: flex; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border); }
 .chat-composer textarea { flex: 1; resize: vertical; min-height: 40px; }
 

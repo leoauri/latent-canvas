@@ -13,6 +13,7 @@
 //   node scripts/e2e.mjs <tab> click '<css or text=…>'
 //   node scripts/e2e.mjs <tab> fill '<selector>' '<text>'
 //   node scripts/e2e.mjs <tab> press '<key>'
+//   node scripts/e2e.mjs <tab> mouse move|down|up|wheel [x y]   the real mouse; what is draggable is dragged
 //   node scripts/e2e.mjs <tab> text ['<selector>']   visible text (default: body), trimmed
 //   node scripts/e2e.mjs <tab> screenshot      saves a PNG, prints its path
 //   node scripts/e2e.mjs <tab> console         console messages and page errors since the last call
@@ -228,6 +229,14 @@ async function daemon(runDir) {
     },
     async press(t, [key]) {
       await t.page.keyboard.press(key);
+      return true;
+    },
+    async mouse(t, [what, x, y]) {
+      const { mouse } = t.page;
+      if (what === 'move') await mouse.move(Number(x), Number(y), { steps: 5 });
+      else if (what === 'wheel') await mouse.wheel(Number(x), Number(y));
+      else if (what === 'down' || what === 'up') await mouse[what]();
+      else throw new Error(`mouse: move, down, up or wheel, not ${what}`);
       return true;
     },
     async text(t, [sel = 'body']) {

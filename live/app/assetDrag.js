@@ -1,8 +1,10 @@
-// Dragging blob-store assets (net/AssetsWindow.jsx rows), and reading what is dropped on the page.
+// Dragging blob-store assets and their folders (net/AssetsWindow.jsx rows), and reading what is dropped on the page.
 // What happens to a dropped asset is up to the canvas items (app/canvas/items.js `onDrop`).
 import * as blobs from '../net/blobs.js';
 
 export const ASSET_MIME = 'application/x-redaw-asset';
+// A type of its own: whoever takes ASSET_MIME expects one file.
+export const FOLDER_MIME = 'application/x-redaw-asset-folder';
 const MODEL_FILE_RE = /(\.(anira\.json|model\.json|onnx|tflite|pt)|(^|[._])meta\.json)$/i;
 
 export const isAssetDrag = (e) => [...(e.dataTransfer?.types ?? [])].includes(ASSET_MIME);
@@ -21,7 +23,7 @@ export function prepareAssetDrag(hash) {
 
 export function startAssetDrag(e, hash) {
   const entry = blobs.index.value[hash];
-  e.dataTransfer.setData(ASSET_MIME, JSON.stringify({ hash, name: entry?.name ?? null, type: entry?.type ?? null }));
+  e.dataTransfer.setData(ASSET_MIME, JSON.stringify({ hash, name: entry?.name ?? null, type: entry?.type ?? null, folder: entry?.folder ?? null }));
   // Chromium only: dropping onto the desktop / a file manager saves the file.
   const url = fileUrls.get(hash);
   if (url) {
@@ -31,18 +33,38 @@ export function startAssetDrag(e, hash) {
   e.dataTransfer.effectAllowed = 'copy';
 }
 
+export function startFolderDrag(e, folder) {
+  e.dataTransfer.setData(FOLDER_MIME, folder);
+  e.dataTransfer.effectAllowed = 'copy';
+}
+
 export function dispose() {
   for (const url of fileUrls.values()) url && URL.revokeObjectURL(url);
   fileUrls.clear();
 }
 
-/** The dragged asset { hash, name, type }, readable only in the drop event. */
+/** The dragged asset { hash, name, type, folder }, readable only in the drop event. */
 export function assetOf(dataTransfer) {
   try {
     return JSON.parse(dataTransfer.getData(ASSET_MIME));
   } catch {
     return null;
   }
+}
+
+export const isReferenceDrag = (e) => isAssetDrag(e) || [...(e.dataTransfer?.types ?? [])].includes(FOLDER_MIME);
+
+/**
+ * The dragged asset or folder as text for a message to the agent (chat/prompt.js explains it there), or null; readable only
+ * in the drop event. Names aren't unique, so an asset has the start of its id too, as the Assets window shows it.
+ */
+export function referenceOf(dataTransfer) {
+  const folder = dataTransfer.getData(FOLDER_MIME);
+  if (folder) return `[asset folder ${JSON.stringify(folder)}]`;
+  const a = assetOf(dataTransfer);
+  if (!a?.hash) return null;
+  const path = [a.folder, a.name].filter(Boolean).join('/');
+  return `[asset ${path ? `${JSON.stringify(path)} ` : ''}${a.hash.slice(0, 15)}]`;
 }
 
 export const isModelFile = (name) => !!name && MODEL_FILE_RE.test(name);
