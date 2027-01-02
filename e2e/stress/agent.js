@@ -309,6 +309,7 @@
       'bad-length': edit('drawings', (items, id) => (items[id].length = -5)),
       'missing-file': push('drawings', { x: 1, y: 0, length: 4, hash: `sha256-${'f'.repeat(64)}` }),
       'map-string': (d) => (d.state['shapes.starred'] = 'nope'),
+      'masked-bad-entry': (d) => { d.state['shapes.starred'] ??= {}; d.state['shapes.starred'].poison = false; },
       'state-key-array': (d) => (d.state.shapes = []),
       'huge-string': edit('shapes', (items, id) => (items[id].label = 'x'.repeat(2_000_000))),
       'change-bad': (d) => {
