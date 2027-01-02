@@ -31,7 +31,7 @@ import { framesOf } from './modelIo.js';
  *   detail: what it waits for while loading; model: lib/streamModel.js createStreamModel's result
  */
 
-// A voice whose producer sent nothing this long and no `end` is ended as if it had, so its state is freed.
+// A voice whose feed cannot announce an `end` (audio input) is ended after this long idle, so its state is freed.
 const VOICE_IDLE_MS = 250;
 
 /** @type {import('@preact/signals').Signal<Record<string, ModelRuntime>>} the open models, by id */
@@ -177,6 +177,7 @@ const RECENT_S = 2; // of a further input's stream, for voices that start a litt
  * Runs model `id` (which must be ready) on the streams connected to it, and emits what comes out under
  * `out` (default: `id`), and under `<out>.<name>` for each output after the first. Every voice has a state of its own, and
  * they run in parallel. A voice ends on its `end` once its last units are out of the model, and the end goes on after them.
+ * A voice whose feed cannot announce an end (audio input) is also ended after VOICE_IDLE_MS idle.
  *
  * With several inputs, the voices are those of the first one. Each goes with the voice of the same name on every other
  * input, or if there is none, with the one that started last there, which then serves several. It makes sound (or latents)
@@ -219,10 +220,12 @@ export function runModel(id, { out = id, other } = {}) {
     further.forEach((open, i) => {
       for (const [key, f] of open) if (now - f.last > VOICE_IDLE_MS + (f.recent.at(-1).rate ? 1000 / f.recent.at(-1).rate : 0)) leave(i, key);
     });
+    // A voice whose producer can announce an end (clips, models) is closed only on that end, never
+    // on idle: a frame that arrives late is only late. The idle reap is for feeds that never end.
     if (inputs.length) for (const [key, v] of voices) {
       if (v.feeds[0].holds?.()) v.last = now; // a long frame still held is not idle
       if (!drained(v)) v.last = now;
-      else if (v.ending || now - v.last > VOICE_IDLE_MS) close(key, v);
+      else if (v.ending || (v.feeds[0]?.announcesEnd === false && now - v.last > VOICE_IDLE_MS)) close(key, v);
     }
   }, 10);
   const takes = (msg, i) => {
@@ -250,7 +253,8 @@ export function runModel(id, { out = id, other } = {}) {
     // The model's voice re-blocks (and resamples) audio itself; latents are held onto its frame grid.
     v.feeds = inputs.map((t, i) => {
       const push = inputs.length > 1 ? (data, at) => v.voice.pushTo(i, data, at) : (data, at) => v.voice.push(data, at);
-      if (t.kind !== 'latent') return (m) => push(m.channels ?? m.data, m.start);
+      // Audio input has no `end` to announce, so its voice is the only one idle-reaped.
+      if (t.kind !== 'latent') return Object.assign((m) => push(m.channels ?? m.data, m.start), { announcesEnd: false });
       const hop = len / framesOf(t);
       return holdResample(hop, unitsOf(t, hop, push), v.voice.snap);
     });
