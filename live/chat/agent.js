@@ -105,7 +105,6 @@ async function loop(s, target, signal) {
       continue;
     }
     jsonRetries = 0;
-    for (const u of uses) u.input ??= {};
 
     // usage is display-only: toWire() never sends it.
     pushMessage(s, { role: 'assistant', content: message.content, ...(usage && { usage }) });
@@ -128,6 +127,9 @@ async function loop(s, target, signal) {
       } else if (message.stop_reason === 'max_tokens') {
         // A truncated input can still look valid; never run it.
         results.push({ type: 'tool_result', tool_use_id: use.id, is_error: true, content: `Output hit the token limit (${describeUsage(message.usage)}), so this tool input was truncated and not run. Retry with smaller edits.` });
+      } else if (use.input === undefined) {
+        // Arguments failed to parse as JSON after exhausting retries; never run it (mirrors max_tokens).
+        results.push({ type: 'tool_result', tool_use_id: use.id, is_error: true, content: 'The tool arguments were not parseable JSON, so this call was not run. Retry the call.' });
       } else {
         results.push(await runTool(use, { session: s }));
       }
