@@ -100,3 +100,15 @@ model("make", [node("Expand", ["level", "block"], ["made"])], {"level": [1]}, {"
 config("make", [spec("level", [1], "static")], [spec("made", mono)], {"defaults": {"level": 0.25}})
 model("meter", [node("ReduceMax", ["audio"], ["top"], axes=[0, 1, 2], keepdims=0), node("Reshape", ["top", "one"], ["peak"])], {"audio": mono}, {"peak": [1]}, {"one": np.array([1])})
 config("meter", [spec("audio", mono)], [spec("peak", [1], "static")])
+
+# In a folder of its own, for test/audiohealth.mjs: what comes in, after multiplying matrices for longer than it lasts
+HERE = HERE / "slow"
+HERE.mkdir(exist_ok=True)
+model(
+    "slow",
+    [node("ReduceMean", ["audio"], ["m"], axes=[1, 2], keepdims=0), node("Expand", ["m", "big"], ["x0"]), *[node("MatMul", [f"x{i}", "x0"], [f"x{i + 1}"]) for i in range(4)], node("ReduceMean", ["x4"], ["y"], keepdims=0), node("Mul", ["y", "none"], ["nothing"]), node("Add", ["audio", "nothing"], ["out"])],
+    {"audio": mono},
+    {"out": mono},
+    {"big": np.array([1024, 1024]), "none": f32(0)},
+)
+config("slow", [spec("audio", mono)], [spec("out", mono)])

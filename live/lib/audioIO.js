@@ -47,7 +47,7 @@ export function streamInput(id, { meta } = {}) {
   return () => (off(), close());
 }
 
-const outputs = new Set(); // open mixers, for outputDelay()
+const outputs = new Set(); // open mixers, for outputDelay() and openMixers()
 
 /**
  * The speakers as a consumer: every voice is added into the mix at its own time, two channels as left and right, any
@@ -83,6 +83,9 @@ export function openOutput() {
     ready: () => !!mixer,
   };
 }
+
+/** The mixers of the open outputs (audioBlocks.js createMixer). */
+export const openMixers = () => [...outputs];
 
 /** Seconds between a unit's `start` and when it is heard: the longest delay of the open outputs. */
 export const outputDelay = () => Math.max(0, ...[...outputs].map((m) => m.stats()?.delay ?? m.delay ?? OUTPUT_DELAY)) / SAMPLE_RATE;

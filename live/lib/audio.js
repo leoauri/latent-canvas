@@ -43,6 +43,9 @@ export function audioContext() {
   return ctxBox.value;
 }
 
+/** The shared context if there is one, without making it. */
+export const currentContext = () => ctxBox.peek();
+
 export async function refreshDevices() {
   const all = await navigator.mediaDevices.enumerateDevices();
   inputDevices.value = all.filter((d) => d.kind === 'audioinput');

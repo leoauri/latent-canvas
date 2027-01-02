@@ -75,14 +75,20 @@ export async function describeModel(files) {
 
 /**
  * What tells the inference Workers (src/anira-worker.js) which loaded model a file belongs to: a last field of the ONNX file, its
- * description, with the address of a word in the shared memory. The word is 1 until the model is destroyed. It is never freed, so no
- * two models get the same.
+ * description, with the address of a word in the shared memory. The word is 2 until the model is destroyed. It is never freed, so no
+ * two models get the same. After it are three more that the Workers keep: the inferences run, the microseconds they took together
+ * (both wrap around) and the longest one's. (1, as older code has it, says that there is no room for these.)
  */
 function modelMark(m) {
-  const cell = m._malloc(4);
-  heap(m).HEAP32[cell / 4] = 1;
+  const cell = m._malloc(16);
+  heap(m).HEAP32.set([2, 0, 0, 0], cell / 4);
   const text = new TextEncoder().encode(`redaw-model:${String(cell).padStart(12, '0')}`);
-  return { bytes: Uint8Array.from([(6 << 3) | 2, text.length, ...text]), over: () => void (heap(m).HEAP32[cell / 4] = 0) };
+  const timing = (reset) => {
+    const at = cell / 4, [runs, busyUs, longestUs] = heap(m).HEAP32.slice(at + 1, at + 4);
+    if (reset) heap(m).HEAP32[at + 3] = 0;
+    return { runs, busyUs, longestUs };
+  };
+  return { bytes: Uint8Array.from([(6 << 3) | 2, text.length, ...text]), over: () => void (heap(m).HEAP32[cell / 4] = 0), timing };
 }
 
 /**
@@ -500,8 +506,8 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
     /** Units per second: latent frames, where a unit has one. null: as many as come in. */
     rate: unitRate,
     meta,
-    /** The warm-up's figures (one inference alone), and the budget every voice runs with. */
-    plan: plan && { budgetMs, measuredMs: plan.budgetMs, medianMs: plan.medianMs, rtFactor: plan.rtFactor, rtVerdict: plan.rtVerdict },
+    /** The warm-up's figures (one inference alone), the budget every voice runs with, and how many of its inferences can run at once (1 with a state). */
+    plan: plan && { budgetMs, measuredMs: plan.budgetMs, medianMs: plan.medianMs, rtFactor: plan.rtFactor, rtVerdict: plan.rtVerdict, parallel: plan.rtParallel },
     /** Sets a parameter (a number, or one per element) for every voice, from the next inference on; null: its default. */
     setParam(name, value) {
       const p = params.find((x) => x.name === name);
@@ -638,9 +644,12 @@ export async function createStreamModel({ files, sampleRate, onStatus }) {
       const { name, ...main } = joined[0];
       return { ...main, outputs: joined, frames: total, missed, ms: performance.now() - t0 };
     },
-    /** Totals over every voice; `voices`: streaming now, `handlers`: prepared. */
-    stats: () => {
-      const sum = { units: 0, missed: 0, errors: 0, lastError: null, voices: busy.size, handlers: all.length };
+    /**
+     * Totals over every voice; `voices`: streaming now, `handlers`: prepared; `inference`: what the Workers timed, offline renders
+     * too (modelMark). `resetLongest`: the longest run is counted anew from here.
+     */
+    stats: ({ resetLongest = false } = {}) => {
+      const sum = { units: 0, missed: 0, errors: 0, lastError: null, voices: busy.size, handlers: all.length, inference: mark.timing(resetLongest) };
       for (const v of all) (sum.units += v.units), (sum.missed += v.missed), (sum.errors += v.errors), (sum.lastError = v.lastError ?? sum.lastError);
       return sum;
     },

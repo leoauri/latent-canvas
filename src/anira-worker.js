@@ -8,6 +8,7 @@
 // a new model can get after an old one is gone, and would then run the old one. So here a Worker has several of
 // those engines, each keeping its session, and goes by the mark that live/lib/streamModel.js (modelMark) writes at the end
 // of a model's file. A file without one (from a page whose live code is older) is loaded when the address changes, as anira does.
+// Beside what the mark points to, each run adds how long it took, for the model's stats().
 import { defineEngine, engineModel, heap } from '@anira-project/anira/scope';
 import { ONNXRUNTIME_WEB_ENGINE_ID, onnxRuntimeWeb } from '@anira-project/anira/engines/onnxruntime-web';
 
@@ -29,6 +30,7 @@ defineEngine(ONNXRUNTIME_WEB_ENGINE_ID, (env) => {
       for (const { engine } of slots) await engine.init();
     },
     process(ctx, prepared) {
+      const t0 = performance.now();
       const model = engineModel(env, prepared);
       const cell = Number(MARK.exec(String.fromCharCode(...(model.bytes?.subarray(-MARK_LENGTH) ?? [])))?.[1] ?? 0);
       const key = cell || `at ${prepared}`;
@@ -47,7 +49,15 @@ defineEngine(ONNXRUNTIME_WEB_ENGINE_ID, (env) => {
         Object.assign(slot, { key, cell });
       }
       slot.used = ++clock;
-      return slot.engine.process(ctx, prepared);
+      const status = slot.engine.process(ctx, prepared);
+      const { HEAP32 } = heap(env.module), at = cell >> 2;
+      if (cell && HEAP32[at] === 2) {
+        const us = Math.round((performance.now() - t0) * 1000);
+        Atomics.add(HEAP32, at + 1, 1);
+        Atomics.add(HEAP32, at + 2, us);
+        if (us > HEAP32[at + 3]) HEAP32[at + 3] = us;
+      }
+      return status;
     },
   };
 });

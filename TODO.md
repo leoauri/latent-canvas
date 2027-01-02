@@ -1,37 +1,20 @@
 - [ ] Display remaining LLM key quota?
-- [ ] Rule, don't let scroll edit knobs. This destroys settings when you're moving around
 - [ ] Do we use anira Process wait for the offline path?
-- [ ] What I can't reach: the audio worklet's own timing, CPU load inside the inference threads, and the browser's performance profiler.
+- [x] 👑 At some point while trying to debug audio dropouts the agent reported: "What I can't reach: the audio worklet's own timing, CPU load inside the inference threads, and the browser's performance profiler." Is this still the case?
 - [ ] Can the agent get screenshots?
 - [ ] Probably also the auto-merges which judged to be redundant moved into redundant tab
-- [ ] Restore window position when scrolled and background reload happens. Scan for any view state that gets lost on automatic reloads
+- [x] 👑 Restore window position when scrolled and background reload happens. Is this still a problem?
 - [ ] Make parallel tracks make sense for current zoom level when recording starts
 - [ ] ● Editing the LLM key, then including it in the link still includes the old key... or, it didn't accept the new key because the one was set in the settings...
 - [ ] ● Pre-bake the pre-bake
-- [ ] scroll overflowing buttons in agent window
-- [ ] Redundancy check retries forever without an LLM key: the Pi logs a 401 every 5 min since Nov 24 (net/redundant.js RETRY_MS). Stop after an auth error until the key changes; skip with ?engine=off
-- [ ] Long-lived (background) tabs drop and rejoin every ~15–20 min overnight ("disconnected for 10s", room.js): check whether the timeout is too strict for throttled tabs
+- [x] 🌊 horizontally scroll overflowing buttons in agent window, so that history doesn't get hidden.
+- [x] 👑 Redundancy check retries forever without an LLM key: the Pi logs a 401 every 5 min since Nov 24 (net/redundant.js RETRY_MS). Stop after an auth error until the key changes; skip with ?engine=off. Is this still a problem?
+- [x] 👑 Long-lived (background) tabs drop and rejoin every ~15–20 min overnight ("disconnected for 10s", room.js): check whether the timeout is too strict for throttled tabs. Is this still a problem?
 - [ ] Document the shared-doc format for non-browser clients (SqueakXR): ids and order entries are plain strings, edit single entries rather than whole containers, {label, origin} change messages. Only after base follows it (doc bloat item)
-- [ ] Canvas elements should appear the same size for all participants with regards to other elements
-- [ ] Also link to other entities like can with layers
 - [ ] make recordings immediately appear on peers as they are being made
 - [ ] Agent should tend not test things out, just get back to the user ASAP
-- [ ] Need to be able to scroll buttons at top of agent window so I can still reach the history for example
 - [ ] Agent couldn't find asset at first
-- [x] 🌊 hint arrows should be able to target canvas elements
-- [x] 🌊 On brave when I two finger scroll on a non-scrolling element it weirdly pushes the whole page up and down
-- [x] 🌊 fulldim Unexplored use the godot algo, because exploration tends outwards anyway
-- [x] 👑 Does a peer avoid reading the entire module when they add a module a user added by clicking add in the library?
-- [x] 🌊 Folder drops: dropping a folder also reads its subfolders and skips hidden files, see Brave imp. Also can we retain folder structure if files are dropped
-- [x] 🌊 Arm button was invented in null fang, but it should be included in (unhooked) with timeline module
-- [x] 👑 Agents often put things in pills when I would prefer them on the canvas. The pills are more for meta stuff, how could we express the distinction? See Brave session. Also agents have trouble removing their own pills when they have added them.
-- [x] 🌊 Fulldim pin node should land right underneath connection node, same centre.
-- [x] 🌊 When the user drags a node out from the palette should see the node as it is being dragged out. Also show an image of them to drag from
-- [x] 🌊 When creating a connection node by dragging it should be created on top of the node drawn from (the active node), so that when the user starts interpolating it starts from the current value instead of jumping to the midpoint as the first thing.
-- [x] 🌊 The "mapping" mechanic should already be present in the module, just not hooked to anything, see Brave imp. Creating a mapping to a connection node creates a pin node like in fulldim original
-- [x] 🌊 F key toggle follow in timeline module
-- [x] 🌊 Merge S and M key behaviour from Brave to clip module. 
-- [x] 👑 Also, if clips line up exactly and are exactly continguous, the vector stream should continue without "stop" being sent to a model. Does the clips module carry the sense of sending "end of vector stream" in such a way that this can be integrated?
-- [x] 🌊 Add clip stretching (see Brave imp) to clips module, but have a right-click menu where you have to enable "clip stretching" to turn it on for a clip
-- [x] 👑 If I'm hovering somewhere and zoom such that the cursor type should change, it doesn't change until I move the cursor. Can cursor type also update when pinch zooming?
-- [x] “Export” function which creates a static read-only web page which could be imported again. How to handle custom code in terms of what to disable?
+- [x] 🌊 Make it possible to drag an asset or folder onto agent to refer to it
+- [x] 🌊 Alt-drag marquee select fulldim nodes, delete selected, duplicate with alt+drag or cmd+D. Make sure drag+alt also works.
+- [x] 👑 "That warning says some shared edits weren't written during the swap". Get this warning all the time, because of sync/reload race when agent swaps code, and the agent always spends time debugging it, which is a waste of time. See running Brave localhost session. What could we do about that?
+- [ ] Two problems: the agent can't prepare models in the appropriate format, and can't look on web pages for models. The idea of an API which is provided by a server that is able. Doesn't have to be the server the page loaded from, other keys could be added.For example, scrape a page to report which models it links, download weights from a page, convert weights into the right format. What operations have we used to prepare the models here?

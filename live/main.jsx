@@ -5,6 +5,7 @@ import { Windows } from './ui/FloatingWindow.jsx';
 import './net/index.js'; // multiplayer: sessions, sync, blobs
 import './lib/models.js'; // sound: nothing here uses it, but modules and agents find it running
 import './lib/audioIO.js';
+import './chat/audioHealth.js'; // the agent's audio_health tool
 import { SessionPill } from './net/SessionWindow.jsx';
 import { AssetsPill } from './net/AssetsWindow.jsx';
 import { ChangesPill } from './net/ChangesWindow.jsx';
