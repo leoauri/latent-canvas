@@ -51,8 +51,13 @@ const warn = (id, text) => warnings.peek()[id] !== text && setIn(warnings, id, t
 /** Stores a model's files (its anira config, model file and optional meta) in the assets. -> ModelRef */
 export async function storeModel(files, name) {
   const { configName, meta, io } = await describeModel(files); // refuse files without a config early
+  // Tag every file of this model with one bundle id, so app/assetDrag.js can later reconstruct
+  // this exact model from any one of its files (instead of mixing in another model's same-named
+  // files). Re-storing existing content keeps the first tag (blobs.put), so a re-import doesn't
+  // rebind a shared blob to a different model.
+  const bundle = crypto.randomUUID();
   const hashes = {};
-  for (const [n, f] of files) hashes[n] = await blobs.put(f, { name: n.slice(n.lastIndexOf('/') + 1), type: f.type }); // readDrop's key can be a path
+  for (const [n, f] of files) hashes[n] = await blobs.put(f, { name: n.slice(n.lastIndexOf('/') + 1), type: f.type, bundle }); // readDrop's key can be a path
   const label = (typeof meta.model === 'string' && meta.model.trim()) || name || configName.replace(/\.(anira|model)\.json$/i, '');
   return { name: label, files: [...files.keys()], hashes, added: Date.now(), ...(io && { io: JSON.parse(JSON.stringify(io)) }) };
 }
